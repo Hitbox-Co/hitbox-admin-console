@@ -8,7 +8,9 @@
  */
 
 import { ApiError } from "@/lib/api/client";
+import { countryLabel } from "@/lib/countries";
 import type {
+  AdminMarket,
   CreateShippingRateInput,
   CreateWarehouseInput,
   ShippingRate,
@@ -225,9 +227,10 @@ export function rateDeletePath(id: string, permanent: boolean): string {
   return `admin/orders/shipping/rates/${id}${permanent ? "?permanent=true" : ""}`;
 }
 
-/** The rates tab, filtered to one warehouse (inactive ones too). */
-export function ratesForWarehouseHref(warehouseId: string): string {
-  return `/shipping?tab=rates&warehouseId=${encodeURIComponent(warehouseId)}&includeInactive=true`;
+/** The rates tab, filtered to one warehouse (inactive ones too), optionally one market. */
+export function ratesForWarehouseHref(warehouseId: string, marketId?: string | null): string {
+  const market = marketId ? `&marketId=${encodeURIComponent(marketId)}` : "";
+  return `/shipping?tab=rates&warehouseId=${encodeURIComponent(warehouseId)}${market}&includeInactive=true`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -245,6 +248,23 @@ export type ShippingFailure =
   | { kind: "reference"; message: string }
   /** 409: active rates still tied to the warehouse being archived. */
   | { kind: "hasRates"; activeRates: number | null; message: string }
+  /**
+   * ORDERS_WAREHOUSE_COUNTRY_MISMATCH. On a rate create (400) the chosen
+   * warehouse is outside the market's countries; on a warehouse country
+   * change (409) live rates in a market without the new country are tied to it.
+   */
+  | {
+      kind: "countryMismatch";
+      on: "rate" | "warehouse";
+      message: string;
+      /** 409: the market whose rates block the move. */
+      marketId: string | null;
+      /** 409: the country the warehouse was being moved to. */
+      countryCode: string | null;
+      /** 400: the warehouse's country and the market's countries. */
+      warehouseCountry: string | null;
+      marketCountries: string[];
+    }
   /** 409: a permanent delete of a rate that priced an order. */
   | { kind: "inUse"; message: string }
   | { kind: "other"; message: string };
@@ -273,6 +293,8 @@ export function shippingFailure(err: unknown): ShippingFailure {
     }
     case "ORDERS_SHIPPING_RATE_IN_USE":
       return { kind: "inUse", message: RATE_IN_USE_MESSAGE };
+    case "ORDERS_WAREHOUSE_COUNTRY_MISMATCH":
+      return countryMismatch(err);
   }
   if (err.status === 422 || err.status === 400) {
     return {
@@ -330,5 +352,88 @@ export function deleteFlow(state: DeleteFlow, ev: DeleteEvent): DeleteFlow {
     case "cancel":
       // Not while a request is in flight.
       return state.step === "deleting" || state.step === "archiving" ? state : DELETE_IDLE;
+  }
+}
+
+function countryMismatch(err: ApiError): ShippingFailure {
+  const d = (err.details && typeof err.details === "object" ? err.details : {}) as Record<string, unknown>;
+  const str = (v: unknown) => (typeof v === "string" && v ? v : null);
+  const marketCountries = Array.isArray(d.marketCountries)
+    ? d.marketCountries.filter((c): c is string => typeof c === "string")
+    : [];
+  const warehouseCountry = str(d.warehouseCountry);
+  const countryCode = str(d.countryCode);
+  // 409 = moving a warehouse; 400 = a rate aimed at a warehouse outside its market.
+  const on = err.status === 409 ? "warehouse" : "rate";
+  const message =
+    on === "warehouse"
+      ? `Archive or retarget those rates before moving this warehouse to ${countryCode ? countryLabel(countryCode) : "that country"}.`
+      : `That warehouse is in ${warehouseCountry ? countryLabel(warehouseCountry) : "another country"}, outside this market (${
+          marketCountries.length ? marketCountries.join(", ") : "no countries"
+        }). Pick a warehouse in the market's countries, or Any warehouse.`;
+  return { kind: "countryMismatch", on, message, marketId: str(d.marketId), countryCode, warehouseCountry, marketCountries };
+}
+
+/* ------------------------------------------------------------------ */
+/* A warehouse ships only for markets that cover its country           */
+/* ------------------------------------------------------------------ */
+
+type MarketCountries = Pick<AdminMarket, "countryCodes">;
+
+/** True/false when known; null when the market or warehouse isn't loaded. */
+export function warehouseServesMarket(
+  w: Pick<Warehouse, "countryCode"> | null | undefined,
+  market: MarketCountries | null | undefined
+): boolean | null {
+  if (!w || !market) return null;
+  return market.countryCodes.map((c) => c.toUpperCase()).includes(w.countryCode.toUpperCase());
+}
+
+/**
+ * A rate made before the country rule that ties a warehouse outside its
+ * market: checkout ignores it. True only when the loaded data proves it.
+ */
+export function rateIgnoredAtCheckout(
+  rate: Pick<ShippingRate, "warehouseId">,
+  warehouse: Pick<Warehouse, "countryCode"> | null | undefined,
+  market: MarketCountries | null | undefined
+): boolean {
+  if (!rate.warehouseId) return false;
+  return warehouseServesMarket(warehouse, market) === false;
+}
+
+export const IGNORED_RATE_MESSAGE = "Warehouse is outside this market and is ignored. Archive or recreate it.";
+
+/**
+ * The rate form's warehouse dropdown depends on the market: no market yet;
+ * loading; none in the market's countries (only "Any warehouse"); or the
+ * active warehouses GET /warehouses?marketId= returned.
+ */
+export type WarehouseChoice =
+  | { state: "pickMarket" }
+  | { state: "loading" }
+  | { state: "none" }
+  | { state: "some"; options: Warehouse[] };
+
+export function warehouseChoice(marketId: string, served: Warehouse[] | undefined): WarehouseChoice {
+  if (!marketId) return { state: "pickMarket" };
+  if (!served) return { state: "loading" };
+  const options = served.filter((w) => w.isActive);
+  return options.length ? { state: "some", options } : { state: "none" };
+}
+
+/**
+ * After the market changes: keep the chosen warehouse only if the new
+ * market's list still has it ("" = Any warehouse). While loading, keep it.
+ */
+export function reconcileWarehouse(current: string, choice: WarehouseChoice): string {
+  if (!current) return "";
+  switch (choice.state) {
+    case "loading":
+      return current;
+    case "some":
+      return choice.options.some((w) => w.id === current) ? current : "";
+    default:
+      return "";
   }
 }

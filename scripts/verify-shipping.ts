@@ -10,6 +10,10 @@
  * - errors: every shipping code mapped by `code`, including the 409s
  *   ORDERS_WAREHOUSE_HAS_RATES (with the rate count) and
  *   ORDERS_SHIPPING_RATE_IN_USE;
+ * - the country rule: a warehouse ships only for markets covering its
+ *   country: the market-then-warehouse dropdown, ORDERS_WAREHOUSE_COUNTRY_MISMATCH
+ *   (400 on a rate, 409 on moving a warehouse), and flagging older rates
+ *   that checkout ignores;
  * - the permanent-delete confirm flow, with its fall-back to archive;
  * - the order rates are matched in.
  *
@@ -21,6 +25,7 @@ import { z } from "zod";
 import { ApiError } from "../src/lib/api/client";
 import {
   DELETE_IDLE,
+  IGNORED_RATE_MESSAGE,
   RATE_IN_USE_MESSAGE,
   buildRateCreate,
   buildRateUpdate,
@@ -32,13 +37,18 @@ import {
   isFreeAmount,
   normalizeAmount,
   rateDeletePath,
+  rateIgnoredAtCheckout,
   rateTarget,
   ratesForWarehouseHref,
+  reconcileWarehouse,
   shippingFailure,
+  warehouseChoice,
+  warehouseServesMarket,
   type DeleteEvent,
   type DeleteFlow,
   type RateForm,
 } from "../src/lib/shipping";
+import { COUNTRY_CODES, countryFlag, countryLabel } from "../src/lib/countries";
 import type { ShippingRate, Warehouse } from "../src/lib/types";
 
 let failures = 0;
@@ -248,6 +258,11 @@ console.log("\nDelete paths and links\n");
 check("archive path", rateDeletePath(RATE, false), `admin/orders/shipping/rates/${RATE}`);
 check("permanent delete path", rateDeletePath(RATE, true), `admin/orders/shipping/rates/${RATE}?permanent=true`);
 check("rates-for-warehouse link", ratesForWarehouseHref(WH), `/shipping?tab=rates&warehouseId=${WH}&includeInactive=true`);
+check(
+  "rates-for-warehouse link, one market",
+  ratesForWarehouseHref(WH, MARKET),
+  `/shipping?tab=rates&warehouseId=${WH}&marketId=${MARKET}&includeInactive=true`
+);
 
 /* ---- Errors --------------------------------------------------------- */
 
@@ -274,6 +289,80 @@ check("400 → field errors", v400.kind === "fields" && Object.keys(v400.errors)
 check("not mapped by message text", shippingFailure(apiErr(409, "SOMETHING_ELSE", null, "This rate has priced an order")).kind, "other");
 check("friendly copy: has rates", apiErr(409, "ORDERS_WAREHOUSE_HAS_RATES").friendly.includes("Archive or retarget"), true);
 check("friendly copy: in use", apiErr(409, "ORDERS_SHIPPING_RATE_IN_USE").friendly, RATE_IN_USE_MESSAGE);
+
+/* ---- Country rule --------------------------------------------------- */
+
+console.log("\nA warehouse ships only for markets that cover its country\n");
+check(
+  "country list is ISO alpha-2, upper-case, unique",
+  COUNTRY_CODES.every((c) => /^[A-Z]{2}$/.test(c)) && new Set(COUNTRY_CODES).size === COUNTRY_CODES.length,
+  true
+);
+check("country list has IN and US", ["IN", "US"].every((c) => COUNTRY_CODES.includes(c)), true);
+check("flag from letters", countryFlag("in"), "\u{1F1EE}\u{1F1F3}");
+check("label has code and name", countryLabel("IN").endsWith("IN · India"), true);
+
+const INDIA = { countryCodes: ["IN"] };
+const US = { countryCodes: ["US", "PR"] };
+const kolkata = warehouseRow({ id: "kol", code: "CCU-01", countryCode: "IN" });
+const newark = warehouseRow({ id: "ewr", code: "EWR-01", countryCode: "US", organizationId: null, isDefault: false });
+check("Kolkata serves India", warehouseServesMarket(kolkata, INDIA), true);
+check("Kolkata never serves the US", warehouseServesMarket(kolkata, US), false);
+check("case-insensitive country match", warehouseServesMarket({ countryCode: "us" }, US), true);
+check("unknown market → can't tell", warehouseServesMarket(kolkata, undefined), null);
+check("unknown warehouse → can't tell", warehouseServesMarket(undefined, INDIA), null);
+
+check("legacy rate: US market tied to Kolkata is ignored", rateIgnoredAtCheckout(rateRow({ warehouseId: "kol" }), kolkata, US), true);
+check("rate in its own market's country is fine", rateIgnoredAtCheckout(rateRow({ warehouseId: "kol" }), kolkata, INDIA), false);
+check("rate for any warehouse is never flagged", rateIgnoredAtCheckout(rateRow(), undefined, US), false);
+check("can't tell (market not loaded) → not flagged", rateIgnoredAtCheckout(rateRow({ warehouseId: "kol" }), kolkata, undefined), false);
+check("can't tell (warehouse not loaded) → not flagged", rateIgnoredAtCheckout(rateRow({ warehouseId: "kol" }), undefined, US), false);
+check("legacy warning copy", IGNORED_RATE_MESSAGE, "Warehouse is outside this market and is ignored. Archive or recreate it.");
+
+console.log("\nRate form: market first, then its warehouses\n");
+check("no market → pick one first", warehouseChoice("", [kolkata]), { state: "pickMarket" });
+check("market chosen, list loading", warehouseChoice(MARKET, undefined), { state: "loading" });
+check("market with no warehouse in its countries → only Any", warehouseChoice(MARKET, []), { state: "none" });
+const mixed = warehouseChoice(MARKET, [kolkata, warehouseRow({ id: "off", isActive: false })]);
+check("inactive warehouses are not offered", mixed.state === "some" && mixed.options.map((w) => w.id), ["kol"]);
+check("only inactive ones → only Any", warehouseChoice(MARKET, [warehouseRow({ isActive: false })]).state, "none");
+check("Any warehouse stays Any", reconcileWarehouse("", warehouseChoice(MARKET, [kolkata])), "");
+check("kept while the new list loads", reconcileWarehouse("kol", warehouseChoice(MARKET, undefined)), "kol");
+check("kept when the new market still has it", reconcileWarehouse("kol", warehouseChoice(MARKET, [kolkata])), "kol");
+check("cleared when India → US (Kolkata not in the US list)", reconcileWarehouse("kol", warehouseChoice(MARKET, [newark])), "");
+check("cleared when the market has none", reconcileWarehouse("kol", warehouseChoice(MARKET, [])), "");
+check("cleared when the market is unset", reconcileWarehouse("kol", warehouseChoice("", undefined)), "");
+const cleared = buildRateCreate(form({ warehouseId: reconcileWarehouse(WH, warehouseChoice(MARKET, [])) }));
+check("a cleared warehouse is left out of the body", cleared.ok && "warehouseId" in cleared.body, false);
+
+console.log("\nORDERS_WAREHOUSE_COUNTRY_MISMATCH\n");
+const onRate = shippingFailure(
+  apiErr(400, "ORDERS_WAREHOUSE_COUNTRY_MISMATCH", { warehouseId: "kol", warehouseCountry: "IN", marketCountries: ["US", "PR"] })
+);
+check(
+  "400 on a rate create",
+  onRate.kind === "countryMismatch" && [onRate.on, onRate.warehouseCountry, onRate.marketCountries],
+  ["rate", "IN", ["US", "PR"]]
+);
+check("400 message names both sides", onRate.message.includes("IN · India") && onRate.message.includes("US, PR"), true);
+check("400 is not treated as plain validation", onRate.kind, "countryMismatch");
+const onMove = shippingFailure(apiErr(409, "ORDERS_WAREHOUSE_COUNTRY_MISMATCH", { marketId: MARKET, countryCode: "US" }));
+check(
+  "409 on moving a warehouse",
+  onMove.kind === "countryMismatch" && [onMove.on, onMove.marketId, onMove.countryCode],
+  ["warehouse", MARKET, "US"]
+);
+check("409 message", onMove.message, `Archive or retarget those rates before moving this warehouse to ${countryLabel("US")}.`);
+const bare = shippingFailure(apiErr(409, "ORDERS_WAREHOUSE_COUNTRY_MISMATCH"));
+check("409 without details still explains", bare.message, "Archive or retarget those rates before moving this warehouse to that country.");
+check(
+  "friendly copy shows the server's message",
+  apiErr(400, "ORDERS_WAREHOUSE_COUNTRY_MISMATCH", null, "Warehouse CCU-01 is in IN…").friendly,
+  "Warehouse CCU-01 is in IN…"
+);
+const move = buildWarehouseUpdate(kolkata, { name: kolkata.name, countryCode: "us", isDefault: true, isActive: true });
+check("country change body", move.ok && move.body, { countryCode: "US" });
+check("country change passes the server schema", move.ok && ok(updateWarehouseSchema, move.body), true);
 
 /* ---- Permanent-delete flow ------------------------------------------ */
 
