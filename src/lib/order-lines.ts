@@ -11,8 +11,6 @@
 import type {
   AdminOrderDetail,
   AssignOrderUnitInput,
-  CreateShippingRateInput,
-  CreateWarehouseInput,
   LineMoneySummary,
   OrderLine,
   OrderMoneySummary,
@@ -21,7 +19,6 @@ import type {
   PackingLine,
   PackingLineUnit,
   RequestRefundInput,
-  ShippingRate,
   UnitScan,
 } from "@/lib/types";
 
@@ -294,101 +291,6 @@ export function buildRefundRequest(d: RefundDraft): RefundDraftResult {
       reason: d.reason.trim(),
       ...(amount ? { amount } : {}),
       physicalReturnRequired: d.physicalReturnRequired,
-    },
-  };
-}
-
-/* ------------------------------------------------------------------ */
-/* Shipping setup                                                      */
-/* ------------------------------------------------------------------ */
-
-export type RateTarget =
-  | { kind: "drop"; productId: string }
-  | { kind: "category"; category: string }
-  | { kind: "market" };
-
-export function rateTarget(r: Pick<ShippingRate, "productId" | "category">): RateTarget {
-  if (r.productId) return { kind: "drop", productId: r.productId };
-  if (r.category) return { kind: "category", category: r.category };
-  return { kind: "market" };
-}
-
-/** Most specific first, as the server picks: drop, category, market-wide. */
-export const TARGET_RANK = { drop: 1, category: 2, market: 3 } as const;
-
-export interface RateForm {
-  marketId: string;
-  warehouseId: string;
-  providerName: string;
-  target: "market" | "drop" | "category";
-  productId: string;
-  category: string;
-  amount: string;
-  perUnit: boolean;
-  priority: string;
-}
-
-export type FieldErrors<K extends string> = Partial<Record<K, string>>;
-
-export function buildRateCreate(
-  f: RateForm
-): { ok: true; body: CreateShippingRateInput } | { ok: false; errors: FieldErrors<keyof RateForm> } {
-  const errors: FieldErrors<keyof RateForm> = {};
-  if (!f.marketId) errors.marketId = "Choose a market.";
-  const provider = f.providerName.trim();
-  if (!provider) errors.providerName = "Name the carrier or service.";
-  else if (provider.length > 80) errors.providerName = "At most 80 characters.";
-  if (f.target === "drop" && !f.productId) errors.productId = "Choose a drop.";
-  const category = f.category.trim();
-  if (f.target === "category" && !category) errors.category = "Enter a category.";
-  else if (category.length > 60) errors.category = "At most 60 characters.";
-  if (!/^\d{1,10}(\.\d{1,2})?$/.test(f.amount.trim())) errors.amount = "An amount like 60 or 60.00 (0 = free).";
-  const priority = f.priority.trim() ? Number(f.priority) : 0;
-  if (!Number.isInteger(priority) || priority < -1000 || priority > 1000) errors.priority = "A whole number from -1000 to 1000.";
-  if (Object.keys(errors).length) return { ok: false, errors };
-  return {
-    ok: true,
-    body: {
-      marketId: f.marketId,
-      ...(f.warehouseId ? { warehouseId: f.warehouseId } : {}),
-      providerName: provider,
-      ...(f.target === "drop" ? { productId: f.productId } : {}),
-      ...(f.target === "category" ? { category } : {}),
-      amount: Number(f.amount).toFixed(2),
-      perUnit: f.perUnit,
-      priority,
-    },
-  };
-}
-
-export interface WarehouseForm {
-  name: string;
-  code: string;
-  countryCode: string;
-  organizationId: string;
-  isDefault: boolean;
-}
-
-export function buildWarehouseCreate(
-  f: WarehouseForm
-): { ok: true; body: CreateWarehouseInput } | { ok: false; errors: FieldErrors<keyof WarehouseForm> } {
-  const errors: FieldErrors<keyof WarehouseForm> = {};
-  const name = f.name.trim();
-  if (!name) errors.name = "Give it a name.";
-  else if (name.length > 120) errors.name = "At most 120 characters.";
-  const code = f.code.trim();
-  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{1,23}$/.test(code)) errors.code = "2–24 letters, digits, - or _.";
-  const cc = f.countryCode.trim();
-  if (!/^[A-Za-z]{2}$/.test(cc)) errors.countryCode = "Two letters, e.g. IN.";
-  if (Object.keys(errors).length) return { ok: false, errors };
-  return {
-    ok: true,
-    body: {
-      name,
-      code: code.toUpperCase(),
-      countryCode: cc.toUpperCase(),
-      ...(f.organizationId ? { organizationId: f.organizationId } : {}),
-      isDefault: f.isDefault,
     },
   };
 }

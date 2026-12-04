@@ -331,6 +331,10 @@ export class ApiError extends Error {
         return this.message || "A market, drop, warehouse or organization in the form doesn't exist.";
       case "ORDERS_WAREHOUSE_CODE_TAKEN":
         return "Another warehouse (archived ones included) already uses that code. Codes are never reused.";
+      case "ORDERS_WAREHOUSE_HAS_RATES":
+        return "Active shipping rates are still tied to this warehouse. Archive or retarget those rates first.";
+      case "ORDERS_SHIPPING_RATE_IN_USE":
+        return "This rate has been used on an order, so it can only be archived.";
       case "ORDERS_ASSIGN_CONFLICT":
         return "Another packer changed this order or unit at the same moment. Scan again.";
 
