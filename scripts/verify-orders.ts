@@ -1,7 +1,6 @@
 /**
  * Verifies the multi-item order logic this console owns (multi-item-orders.md,
- * order-unit-assignment-api.md, order-payments-and-refunds-api.md,
- * shipping-rates.md):
+ * order-unit-assignment-api.md, order-payments-and-refunds-api.md):
  *
  *   npm run verify:orders
  *
@@ -10,8 +9,9 @@
  * - refunds: the per-line cap, the request body, and that the form never
  *   submits more than the balance it shows;
  * - money: line totals and tax labels for the lines table;
- * - error mapping: every packing error code the screen handles;
- * - shipping setup: the rate and warehouse request bodies.
+ * - error mapping: every packing error code the screen handles.
+ *
+ * Shipping setup has its own script: npm run verify:shipping.
  *
  * Request bodies are also parsed with zod schemas copied from the backend
  * DTOs (packages/orders/src/dto, packages/payments/src/dto), so a body the
@@ -20,10 +20,8 @@
 import { z } from "zod";
 import {
   allUnits,
-  buildRateCreate,
   buildRefundRequest,
   buildScanBody,
-  buildWarehouseCreate,
   findUnit,
   lineTotals,
   nextWaitingUnit,
@@ -31,10 +29,8 @@ import {
   packingLines,
   packingProgress,
   progressLabel,
-  rateTarget,
   refundCap,
   taxRateLabel,
-  type RateForm,
   type RefundDraft,
 } from "../src/lib/order-lines";
 import { ApiError } from "../src/lib/api/client";
@@ -87,29 +83,6 @@ const requestRefundSchema = z
     evidenceAssetIds: z.array(uuid).max(8).optional(),
   })
   .strict();
-const createRateSchema = z
-  .object({
-    marketId: uuid,
-    warehouseId: uuid.optional(),
-    providerName: z.string().trim().min(1).max(80),
-    productId: uuid.optional(),
-    category: z.string().trim().min(1).max(60).optional(),
-    amount: money,
-    perUnit: z.boolean().default(false),
-    priority: z.number().int().min(-1000).max(1000).default(0),
-  })
-  .strict()
-  .refine((v) => !(v.productId !== undefined && v.category !== undefined));
-const createWarehouseSchema = z
-  .object({
-    name: z.string().trim().min(1).max(120),
-    code: z.string().trim().min(2).max(24).regex(/^[A-Za-z0-9][A-Za-z0-9_-]*$/),
-    countryCode: z.string().trim().length(2).regex(/^[A-Za-z]{2}$/),
-    organizationId: uuid.optional(),
-    isDefault: z.boolean().default(false),
-  })
-  .strict();
-
 const ok = (schema: z.ZodTypeAny, body: unknown) => schema.safeParse(body).success;
 
 /* ---- Fixtures ------------------------------------------------------- */
@@ -258,11 +231,6 @@ check(
   new ApiError(400, "PAYMENTS_ORDER_LINE_REQUIRED", "", null).friendly,
   "This order has several lines — choose the line to refund."
 );
-check(
-  "friendly copy: warehouse code taken",
-  new ApiError(409, "ORDERS_WAREHOUSE_CODE_TAKEN", "", null).friendly.startsWith("Another warehouse"),
-  true
-);
 
 /* ---- Money ---------------------------------------------------------- */
 
@@ -367,43 +335,6 @@ check("quantity is never above 5", buildRefundRequest(draft({ quantity: "6", lin
 check("nothing left on the line is refused", buildRefundRequest(draft({ cap: 0 })).ok, false);
 check("bad amount format is refused", buildRefundRequest(draft({ amount: "1.234" })).ok, false);
 check("without money access the amount isn't capped client-side", buildRefundRequest(draft({ cap: null, amount: "999" })).ok, true);
-
-/* ---- Shipping setup ------------------------------------------------- */
-
-console.log("\nShipping setup: request bodies\n");
-const MARKET = "1f000000-0000-4000-8000-000000000001";
-const DROP = "2f000000-0000-4000-8000-000000000002";
-const WH = "3f000000-0000-4000-8000-000000000003";
-const rate = (o: Partial<RateForm> = {}): RateForm => ({
-  marketId: MARKET,
-  warehouseId: "",
-  providerName: " Delhivery ",
-  target: "market",
-  productId: "",
-  category: "",
-  amount: "60",
-  perUnit: false,
-  priority: "",
-  ...o,
-});
-const r1 = buildRateCreate(rate());
-check("market-wide rate", r1.ok && r1.body, { marketId: MARKET, providerName: "Delhivery", amount: "60.00", perUnit: false, priority: 0 });
-check("market-wide rate passes the server schema", r1.ok && ok(createRateSchema, r1.body), true);
-const r2 = buildRateCreate(rate({ target: "drop", productId: DROP, category: "POSTER", warehouseId: WH, perUnit: true, priority: "5" }));
-check("drop rate sends the drop only, never a category too", r2.ok && [r2.body.productId, r2.body.category, r2.body.warehouseId], [DROP, null, WH].map((x) => x ?? undefined));
-check("drop rate passes the server schema", r2.ok && ok(createRateSchema, r2.body), true);
-const r3 = buildRateCreate(rate({ target: "category", category: "POSTER", amount: "0" }));
-check("free category rate", r3.ok && [r3.body.category, r3.body.amount], ["POSTER", "0.00"]);
-check("category rate passes the server schema", r3.ok && ok(createRateSchema, r3.body), true);
-check("drop target needs a drop", buildRateCreate(rate({ target: "drop" })).ok, false);
-check("priority is bounded", buildRateCreate(rate({ priority: "1001" })).ok, false);
-check("amount with 3 decimals is refused", buildRateCreate(rate({ amount: "1.005" })).ok, false);
-check("rate target: market", rateTarget({ productId: null, category: null }).kind, "market");
-
-const w = buildWarehouseCreate({ name: "Bengaluru", code: "blr-01", countryCode: "in", organizationId: "", isDefault: true });
-check("warehouse body upper-cases code and country", w.ok && w.body, { name: "Bengaluru", code: "BLR-01", countryCode: "IN", isDefault: true });
-check("warehouse body passes the server schema", w.ok && ok(createWarehouseSchema, w.body), true);
-check("bad code is refused", buildWarehouseCreate({ name: "X", code: "-x", countryCode: "IN", organizationId: "", isDefault: false }).ok, false);
 
 console.log(failures ? `\n${failures} check(s) FAILED.` : "\nAll checks passed.");
 process.exit(failures ? 1 : 0);

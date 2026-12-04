@@ -10,6 +10,7 @@ import {
   type UseQueryOptions,
 } from "@tanstack/react-query";
 import { ApiError, api, unwrap, type QueryValue } from "./client";
+import { rateDeletePath } from "@/lib/shipping";
 import type {
   AdminArtistCollection,
   AdminArtistCollectionDetail,
@@ -3489,7 +3490,7 @@ export function useCreateWarehouse() {
     mutationFn: (body: CreateWarehouseInput) =>
       api.post<unknown>("admin/orders/shipping/warehouses", body).then(unwrap<Warehouse>),
     // A new default clears the old one server-side, so re-read the whole list.
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["warehouses"] }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["warehouses"] }),
   });
 }
 
@@ -3498,7 +3499,7 @@ export function useUpdateWarehouse() {
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: UpdateWarehouseInput }) =>
       api.patch<unknown>(`admin/orders/shipping/warehouses/${id}`, body).then(unwrap<Warehouse>),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["warehouses"] }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["warehouses"] }),
   });
 }
 
@@ -3507,7 +3508,7 @@ export function useArchiveWarehouse() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.delete<unknown>(`admin/orders/shipping/warehouses/${id}`),
-    onSuccess: () => {
+    onSettled: () => {
       qc.invalidateQueries({ queryKey: ["warehouses"] });
       qc.invalidateQueries({ queryKey: ["shipping-rates"] });
     },
@@ -3539,7 +3540,7 @@ export function useCreateShippingRate() {
   return useMutation({
     mutationFn: (body: CreateShippingRateInput) =>
       api.post<unknown>("admin/orders/shipping/rates", body).then(unwrap<ShippingRate>),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["shipping-rates"] }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["shipping-rates"] }),
   });
 }
 
@@ -3548,15 +3549,28 @@ export function useUpdateShippingRate() {
   return useMutation({
     mutationFn: ({ id, body }: { id: string; body: UpdateShippingRateInput }) =>
       api.patch<unknown>(`admin/orders/shipping/rates/${id}`, body).then(unwrap<ShippingRate>),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["shipping-rates"] }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["shipping-rates"] }),
   });
 }
 
+/** Archive (204): stops applying, history kept. Re-reads after a 404 too. */
 export function useArchiveShippingRate() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => api.delete<unknown>(`admin/orders/shipping/rates/${id}`),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["shipping-rates"] }),
+    mutationFn: (id: string) => api.delete<unknown>(rateDeletePath(id, false)),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["shipping-rates"] }),
+  });
+}
+
+/**
+ * Delete for good (204) — only a rate that never priced an order. One that
+ * did gets 409 ORDERS_SHIPPING_RATE_IN_USE: archive it instead.
+ */
+export function useDeleteShippingRate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.delete<unknown>(rateDeletePath(id, true)),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["shipping-rates"] }),
   });
 }
 
