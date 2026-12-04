@@ -91,7 +91,7 @@ export function ArtistStatsTab({ artistId }: { artistId: string }) {
               accent
             />
             {s.moneyVisible ? (
-              <Kpi icon={TrendingUp} label="Revenue" money={s.sales.period.revenue} sub="Paid orders, per currency" />
+              <Kpi icon={TrendingUp} label="Revenue" money={s.sales.period.revenue} sub="Line totals of paid orders, per currency" />
             ) : null}
             <Kpi
               icon={BadgeCheck}

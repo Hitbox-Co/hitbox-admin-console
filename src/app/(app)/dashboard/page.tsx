@@ -705,7 +705,7 @@ function ProductsPanel({ data }: { data: NonNullable<ReturnType<typeof useDashbo
               <tr className="border-b border-[var(--hairline)] text-[10px] uppercase tracking-[0.04em] text-[var(--text-3)]">
                 <th className="py-1.5 text-left font-medium">Drop</th>
                 <th className="py-1.5 text-right font-medium">Supply</th>
-                <th className="py-1.5 text-right font-medium">Sold</th>
+                <th className="py-1.5 text-right font-medium" title="Units of paid orders">Units sold</th>
                 <th className="py-1.5 text-right font-medium">Reserved</th>
                 <th className="py-1.5 text-right font-medium">Available</th>
               </tr>

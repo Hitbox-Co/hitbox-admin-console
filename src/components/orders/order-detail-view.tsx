@@ -21,7 +21,7 @@ import {
   User,
 } from "lucide-react";
 import { ApiError } from "@/lib/api/client";
-import { useAdminOrder, useUpdateOrderStatus } from "@/lib/api/hooks";
+import { useAdminOrder, useOrderUnit, useUpdateOrderStatus } from "@/lib/api/hooks";
 import { formatCurrency, formatDateTime, humanize } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { usePageChrome } from "@/components/layout/app-shell";
@@ -39,7 +39,9 @@ import {
   toneForStatus,
 } from "@/components/ui/primitives";
 import { ErrorState } from "@/components/ui/states";
+import { lineTotals, pricedLines } from "@/lib/order-lines";
 import { PackingPanel } from "./packing-panel";
+import { PricedLinesTable, UnpricedLines } from "./order-lines";
 import { OrderMoneyPanel, RequestRefundDialog } from "./order-money-panel";
 import { OrderHistory, ShipmentCard, ShipmentForm } from "./shipment-ui";
 import { RefundBanner } from "./refund-banner";
@@ -187,6 +189,11 @@ function CopyButton({ value, label }: { value: string; label: string }) {
 function Header({ order }: { order: AdminOrderDetail }) {
   const perms = usePermissions();
   const canOpenDrop = perms.canOpen("/products/detail");
+  // The order's own product fields mirror its FIRST line.
+  const packing = useOrderUnit(order.lines ? undefined : order.id);
+  const lineCount = order.lines?.length || packing.data?.lines?.length || 1;
+  const priced = pricedLines(order);
+  const shipping = priced ? lineTotals(priced).shipping : null;
 
   return (
     <Panel className="px-4 py-4 sm:px-5">
@@ -214,6 +221,11 @@ function Header({ order }: { order: AdminOrderDetail }) {
             ) : (
               order.productName
             )}
+            {lineCount > 1 ? (
+              <span className="ml-2 text-[13px] font-normal text-[var(--text-3)]">
+                + {lineCount - 1} more item{lineCount === 2 ? "" : "s"}
+              </span>
+            ) : null}
           </h2>
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[12.5px] text-[var(--text-3)]">
             <Mono className="text-[10.5px]">{order.productCode}</Mono>
@@ -231,9 +243,19 @@ function Header({ order }: { order: AdminOrderDetail }) {
             <p className="tnum text-[24px] font-semibold tracking-[-0.02em] text-[var(--text-1)]">
               {formatCurrency(order.amount, order.currency)}
             </p>
-            {order.unitPrice && order.quantity > 1 ? (
+            {priced && priced.length > 1 ? (
+              <p className="tnum text-[11.5px] text-[var(--text-3)]">
+                {priced.length} lines
+                {shipping && Number(shipping) > 0 ? ` · incl. ${formatCurrency(shipping, order.currency)} shipping` : ""}
+              </p>
+            ) : order.unitPrice && order.quantity > 1 ? (
               <p className="tnum text-[11.5px] text-[var(--text-3)]">
                 {order.quantity} × {formatCurrency(order.unitPrice, order.currency)}
+              </p>
+            ) : null}
+            {order.money && Number(order.money.refunded) > 0 && order.status !== "REFUNDED" ? (
+              <p className="tnum text-[11.5px] text-[var(--info)]">
+                {formatCurrency(order.money.refunded, order.money.currency)} refunded
               </p>
             ) : null}
           </div>
@@ -491,7 +513,7 @@ function ActionsPanel({ order, onConflict }: { order: AdminOrderDetail; onConfli
               : order.status === "PENDING_PAYMENT"
                 ? "Waiting for payment. The payments pipeline moves it to Paid."
                 : waitingForScan
-                  ? "Waiting for the physical unit to be scanned at packing."
+                  ? "Waiting for every physical unit to be scanned at packing."
                   : `No step is available from ${humanize(order.status).toLowerCase()}.`}
           </p>
         ) : (
@@ -542,7 +564,7 @@ function ActionsPanel({ order, onConflict }: { order: AdminOrderDetail; onConfli
             {waitingForScan ? (
               <p className="flex items-start gap-1.5 rounded-[8px] bg-[var(--warning-dim)] px-3 py-2 text-[11.5px] leading-relaxed text-[var(--text-2)]">
                 <Truck className="mt-[1px] h-3.5 w-3.5 shrink-0 text-[var(--warning)]" aria-hidden />
-                Shipping unlocks once the physical unit is scanned at packing.
+                Shipping unlocks once every physical unit is scanned at packing.
               </p>
             ) : null}
 
@@ -575,7 +597,9 @@ function ActionsPanel({ order, onConflict }: { order: AdminOrderDetail; onConfli
           preset={{
             title: "Cancel & refund",
             description:
-              "The buyer has paid, so cancelling means paying them back. When the refund is processed the order becomes Refunded and — because it never shipped — the unit goes straight back on sale.",
+              order.lines && order.lines.length > 1
+                ? "The buyer has paid, so cancelling means paying them back — one refund per line. When every line is refunded the order becomes Refunded, and because it never shipped the units go straight back on sale."
+                : "The buyer has paid, so cancelling means paying them back. When the refund is processed the order becomes Refunded and — because it never shipped — the unit goes straight back on sale.",
             reasonCode: "BUYER_CHANGED_MIND",
             reason: "Cancelled before packing",
             physicalReturnRequired: false,
@@ -592,16 +616,32 @@ function ActionsPanel({ order, onConflict }: { order: AdminOrderDetail; onConfli
 
 function ItemsPanel({ order }: { order: AdminOrderDetail }) {
   const units = order.skuUnits;
+  const priced = pricedLines(order);
+  // Without money access there are no `lines`; the packing state (already
+  // read by the Packing panel, so cached) still says what was bought.
+  const packing = useOrderUnit(priced ? undefined : order.id);
+  const unpriced = !priced && packing.data?.lines?.length ? packing.data : null;
+  const lineCount = priced?.length ?? unpriced?.lines?.length ?? 1;
+  const unitsNote = units.length
+    ? `${units.length} serialized unit${units.length === 1 ? "" : "s"} attached.`
+    : "No serialized units are attached yet.";
   return (
     <Panel className="overflow-hidden">
       <PanelHeader
         title="Items"
         description={
-          units.length
-            ? `${units.length} serialized unit${units.length === 1 ? "" : "s"} attached to this order.`
-            : "No serialized units are attached yet."
+          lineCount > 1 ? `${lineCount} lines · ${order.quantity} units in all. ${unitsNote}` : unitsNote
         }
       />
+      {priced ? (
+        <div className="border-b border-[var(--hairline)]">
+          <PricedLinesTable order={order} lines={priced} />
+        </div>
+      ) : unpriced ? (
+        <div className="border-b border-[var(--hairline)]">
+          <UnpricedLines state={unpriced} />
+        </div>
+      ) : (
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3">
         <div className="min-w-0">
           <p className="truncate text-[13px] font-medium text-[var(--text-1)]">{order.productName}</p>
@@ -617,6 +657,7 @@ function ItemsPanel({ order }: { order: AdminOrderDetail }) {
           ) : null}
         </div>
       </div>
+      )}
       {units.length ? (
         <ul className="divide-y divide-[var(--hairline)]">
           {units.map((u) => (
