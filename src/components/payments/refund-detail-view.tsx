@@ -27,6 +27,7 @@ import {
 } from "@/lib/api/hooks";
 import { formatCurrency, formatDate, formatDateTime, humanize, shortId } from "@/lib/format";
 import { cn } from "@/lib/cn";
+import { lineMoney } from "@/lib/order-lines";
 import { usePageChrome } from "@/components/layout/app-shell";
 import { usePermissions } from "@/components/layout/authz-provider";
 import {
@@ -176,7 +177,7 @@ export function RefundDetailView({ refundId }: { refundId: string }) {
         </div>
         <aside className="min-w-0 space-y-4 xl:sticky xl:top-4 xl:self-start">
           <ActionPanel refund={refund} onConflict={() => query.refetch()} />
-          <OrderCard orderId={refund.orderId} />
+          <OrderCard orderId={refund.orderId} lineId={refund.orderLineId} />
         </aside>
       </div>
     </div>
@@ -332,6 +333,7 @@ function Facts({ refund: r }: { refund: Refund }) {
     ["Reason code", humanize(r.reasonCode)],
     ["Requested by", <Mono key="by" className="text-[10.5px]">{shortId(r.requestedById, 12)}</Mono>],
     ["Physical return", r.physicalReturnRequired ? "Required" : "Not required"],
+    ...(r.quantity ? ([["Units coming back", String(r.quantity)]] as [string, React.ReactNode][]) : []),
     ["Item received", formatDateTime(r.physicalReturnConfirmedAt)],
     ["Tag condition", r.nfcTagCondition ? humanize(String(r.nfcTagCondition)) : "—"],
     ["Approved", formatDateTime(r.approvedAt)],
@@ -364,12 +366,16 @@ function Facts({ refund: r }: { refund: Refund }) {
 }
 
 /** The order behind the refund, when the caller can read orders. */
-function OrderCard({ orderId }: { orderId: string }) {
+function OrderCard({ orderId, lineId }: { orderId: string; lineId?: string | null }) {
   const perms = usePermissions();
   const canOrders = perms.canOpen("/orders");
   const order = useAdminOrder(canOrders ? orderId : undefined);
   const o = order.data;
   const m = o?.money;
+  // A refund is against one line; on a multi-line order show that line and its balance.
+  const line = lineId ? o?.lines?.find((l) => l.id === lineId) ?? null : null;
+  const lm = lineId ? lineMoney(m, lineId) : null;
+  const multi = (o?.lines?.length ?? 0) > 1;
   return (
     <Panel className="overflow-hidden">
       <PanelHeader
@@ -387,7 +393,14 @@ function OrderCard({ orderId }: { orderId: string }) {
       <div className="space-y-1.5 px-4 py-3 text-[12.5px]">
         {o ? (
           <>
-            <p className="font-medium text-[var(--text-1)]">{o.productName}</p>
+            <p className="font-medium text-[var(--text-1)]">
+              {multi && line ? line.product.name : o.productName}
+            </p>
+            {multi && line ? (
+              <p className="text-[11.5px] text-[var(--text-3)]">
+                Line {line.position} of {o.lines!.length} · {line.quantity} unit{line.quantity === 1 ? "" : "s"}
+              </p>
+            ) : null}
             <p className="flex items-center gap-2 text-[var(--text-3)]">
               <Badge tone={toneForStatus(o.status)} dot>
                 {humanize(o.status)}
@@ -402,6 +415,23 @@ function OrderCard({ orderId }: { orderId: string }) {
                 <dd className="tnum text-right">{formatCurrency(m.refunded, m.currency)}</dd>
                 <dt className="text-[var(--text-3)]">Still refundable</dt>
                 <dd className="tnum text-right">{formatCurrency(m.refundable, m.currency)}</dd>
+                {multi && lm ? (
+                  <>
+                    <dt className="col-span-2 mt-1.5 text-[10.5px] uppercase tracking-wide text-[var(--text-3)]">This line</dt>
+                    <dt className="text-[var(--text-3)]">Charged</dt>
+                    <dd className="tnum text-right">{formatCurrency(lm.charged, m.currency)}</dd>
+                    <dt className="text-[var(--text-3)]">Refunded</dt>
+                    <dd className="tnum text-right">{formatCurrency(lm.refunded, m.currency)}</dd>
+                    <dt className="text-[var(--text-3)]">Still refundable</dt>
+                    <dd className="tnum text-right">{formatCurrency(lm.refundable, m.currency)}</dd>
+                  </>
+                ) : null}
+                {Number(m.refundFailed ?? 0) > 0 ? (
+                  <>
+                    <dt className="text-[var(--danger)]">Failed at Stripe</dt>
+                    <dd className="tnum text-right text-[var(--danger)]">{formatCurrency(m.refundFailed ?? "0", m.currency)}</dd>
+                  </>
+                ) : null}
               </dl>
             ) : null}
           </>
@@ -521,8 +551,8 @@ function ActionPanel({ refund, onConflict }: { refund: Refund; onConflict: () =>
           onSuccess: (r) => {
             toast.success(
               (r.claimRevokedAt
-                ? `${amount} paid back. Ownership taken back and the royalty reversed.`
-                : `${amount} paid back. The order is now refunded.`) + ` ${unitOutcome(r).text}.`
+                ? `${amount} paid back. Ownership taken back and the royalty for those units reversed.`
+                : `${amount} paid back.`) + ` ${unitOutcome(r).text}.`
             );
             reset();
           },
@@ -673,10 +703,11 @@ function ActionPanel({ refund, onConflict }: { refund: Refund; onConflict: () =>
               After this: <UnitOutcomePreview refund={refund} />
             </div>
             <ul className="space-y-0.5 rounded-[8px] bg-[var(--surface-2)] px-3 py-2 text-[12px] leading-relaxed text-[var(--text-2)]">
-              <li>· The refund is issued at Stripe and the order becomes Refunded</li>
-              <li>· The buyer&rsquo;s ownership is taken back if they claimed the item</li>
+              <li>· The refund is issued at Stripe against the order&rsquo;s single payment</li>
+              <li>· The order becomes Refunded only if this brings its refunds up to everything charged</li>
+              <li>· Units coming back: the buyer&rsquo;s ownership is taken back if they claimed them</li>
               <li>· A tag that came back damaged blocks resale for a period</li>
-              <li>· The artist&rsquo;s royalty for this sale is reversed</li>
+              <li>· The artist&rsquo;s royalty is reversed only for the units this refund takes back — a part-price refund with no units leaves it</li>
             </ul>
             {needsGatewayId ? (
               <Field

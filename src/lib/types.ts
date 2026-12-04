@@ -951,6 +951,10 @@ export interface OrderPayment {
 /** A refund as embedded on the order detail (order-payments-and-refunds-api.md §2). */
 export interface OrderRefund {
   id: string;
+  /** The order line it is against (multi-item-orders.md). Null only on a refund older than lines. */
+  orderLineId?: string | null;
+  /** Units it takes back; null = decided by the rules (all on a full refund, none on goodwill). */
+  quantity?: number | null;
   status: string;
   reasonCode: string;
   reason: string;
@@ -980,7 +984,49 @@ export type RefundBlockedReason =
   | "NO_PERMISSION"
   | "ORDER_NOT_REFUNDABLE"
   | "REFUND_IN_PROGRESS"
+  /** Buyer screens only — staff never get it. */
+  | "RETURN_WINDOW_CLOSED"
   | "FULLY_REFUNDED";
+
+/** money.lines[] — one order line's refund balance (order-payments-and-refunds-api.md §3). */
+export interface LineMoneySummary {
+  lineId: string;
+  position: number;
+  charged: string;
+  refunded: string;
+  refundInProgress: string;
+  /** The line's balance, never more than the order has left. */
+  refundable: string;
+  canRequestRefund: boolean;
+  refundBlockedReason: RefundBlockedReason | string | null;
+  openRefundId: string | null;
+}
+
+/**
+ * GET /admin/orders/:id → lines[] (multi-item-orders.md). Frozen at checkout:
+ * a later price, tax or shipping-rate change never alters them. Sent only
+ * with payment-royalty:read, like every other money field.
+ */
+export interface OrderLine {
+  id: string;
+  position: number;
+  product: { id: string; name: string; code: string };
+  quantity: number;
+  /** Tax included. */
+  unitPrice: string;
+  /** unitPrice × quantity, tax included. */
+  subtotal: string;
+  /** e.g. "0.180". */
+  taxRate: string;
+  /** Inside the subtotal, not on top of it. */
+  taxAmount: string;
+  /** On top of the subtotal, untaxed. */
+  shippingAmount: string;
+  discountAmount: string;
+  /** subtotal + shipping − discount. */
+  lineTotal: string;
+  refundedAmount: string;
+}
 
 /**
  * The order's money, worked out server-side (§3) — use it for the headline
@@ -1003,9 +1049,16 @@ export interface OrderMoneySummary {
   refundFailed?: string;
   /** charged − refunded: the most a new refund may ask for. */
   refundable: string;
+  /** With lines: true when SOME line can be refunded. */
   canRequestRefund: boolean;
   refundBlockedReason: RefundBlockedReason | string | null;
   openRefundId: string | null;
+  /** deliveredAt + the return window; null until delivered. */
+  returnWindowEndsAt?: string | null;
+  /** False: no return can be placed by anyone (staff may still refund with nothing sent back). */
+  returnWindowOpen?: boolean;
+  /** One per order line; empty for an order with no line rows. */
+  lines?: LineMoneySummary[];
 }
 
 export interface AdminOrderDetail extends AdminOrderRow {
@@ -1027,6 +1080,8 @@ export interface AdminOrderDetail extends AdminOrderRow {
   refunds?: OrderRefund[];
   /** Only with payment-royalty:read. */
   money?: OrderMoneySummary;
+  /** The order's lines, priced. Only with payment-royalty:read. */
+  lines?: OrderLine[];
   /** When payment settled; null until PAID. */
   paidAt?: string | null;
   unitAssignedById?: string | null;
@@ -2589,6 +2644,10 @@ export type NfcTagCondition = "INTACT" | "DAMAGED" | "MISSING" | "TAMPERED";
 export interface Refund {
   id: string;
   orderId: string;
+  /** The order line it is against. */
+  orderLineId?: string | null;
+  /** Units it takes back; null = decided by the rules. */
+  quantity?: number | null;
   requestedById: string;
   reason: string;
   reasonCode: RefundReasonCode | string;
@@ -2633,6 +2692,10 @@ export type RefundActionCode =
 /** POST /refunds — omit `amount` for a full refund. */
 export interface RequestRefundInput {
   orderId: string;
+  /** Required when the order has several lines (PAYMENTS_ORDER_LINE_REQUIRED). */
+  orderLineId?: string;
+  /** 1–5, at most the line's quantity: how many units come back. */
+  quantity?: number;
   reasonCode: RefundReasonCode;
   reason: string;
   amount?: string;
@@ -3669,6 +3732,8 @@ export type OrderUnitState = "PROVISIONAL" | "ASSIGNED" | "NONE";
 
 /** GET /admin/orders/:orderId/unit/candidates — a unit a scan would accept for this order. */
 export interface UnitCandidate {
+  /** A tap on its chip can be verified (BOUND/ACTIVE with active keys). */
+  chipVerifiable?: boolean;
   skuId: string;
   skuCode: string;
   serialNumber: number;
@@ -3708,9 +3773,46 @@ export interface OrderPackingState {
   } | null;
   unitAssignedAt: string | null;
   unitAssignedById: string | null;
-  /** Assigned and PROCESSING. */
+  /** Every unit assigned and the order PROCESSING. */
   readyToShip: boolean;
+  /** Units to pack in all (refunded-and-restocked ones excluded). Absent on older backends. */
+  unitsTotal?: number;
+  unitsAssigned?: number;
+  /** Every line with its units, to scan one by one. Absent on older backends. */
+  lines?: PackingLine[];
   placedAt: string;
+}
+
+export interface PackingItem {
+  skuId: string;
+  skuCode: string;
+  serialNumber: number;
+  tagId: string | null;
+  variantId: string | null;
+}
+
+/** One physical unit of an order line. */
+export interface PackingLineUnit {
+  /** Send back as `unitId` to aim a scan at this unit. */
+  unitId: string;
+  state: "PROVISIONAL" | "ASSIGNED";
+  /** ASSIGNED: the item in the parcel. PROVISIONAL: only checkout's placeholder. */
+  unit: PackingItem;
+  assignedAt: string | null;
+  assignedById: string | null;
+}
+
+export interface PackingLine {
+  lineId: string;
+  position: number;
+  productId: string;
+  productCode: string;
+  productName: string;
+  variantId: string | null;
+  variantLabel: string | null;
+  variantCode: string | null;
+  quantity: number;
+  units: PackingLineUnit[];
 }
 
 /** Exactly ONE of tagId / skuCode / serialNumber. */
@@ -3722,10 +3824,74 @@ export type UnitScan =
 export type AssignOrderUnitInput = UnitScan & {
   /** Swap a unit that is already assigned. */
   replace?: boolean;
+  /** The order's unit this scan is for. Omit: the first waiting unit the item fits. */
+  unitId?: string;
 };
 
 /** Scan-first: serialNumber is ambiguous without an order, so it is refused. */
 export type AssignByScanInput = { tagId: string } | { skuCode: string };
+
+/* ---- Shipping setup (shipping-rates.md) --------------------------- */
+
+export interface Warehouse {
+  id: string;
+  name: string;
+  /** Upper-case, unique forever (archived ones included). */
+  code: string;
+  countryCode: string;
+  /** Null: a platform warehouse any organization may ship from. */
+  organizationId: string | null;
+  isDefault: boolean;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateWarehouseInput {
+  name: string;
+  code: string;
+  countryCode: string;
+  organizationId?: string;
+  isDefault?: boolean;
+}
+
+export type UpdateWarehouseInput = Partial<Pick<Warehouse, "name" | "countryCode" | "isDefault" | "isActive">>;
+
+export interface ShippingRate {
+  id: string;
+  marketId: string;
+  /** Null: whichever warehouse the line ships from. */
+  warehouseId: string | null;
+  providerName: string;
+  /** A rate aims at one drop, one category, or (both null) the whole market. */
+  productId: string | null;
+  category: string | null;
+  /** Market currency, tax included. "0.00" = free. */
+  amount: string;
+  /** True: charged per unit; false: once per order line. */
+  perUnit: boolean;
+  /** -1000..1000; higher wins a tie. */
+  priority: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateShippingRateInput {
+  marketId: string;
+  warehouseId?: string;
+  providerName: string;
+  productId?: string;
+  category?: string;
+  amount: string;
+  perUnit?: boolean;
+  priority?: number;
+}
+
+/** A rate can't be retargeted: archive it and create a new one. */
+export type UpdateShippingRateInput = Partial<
+  Pick<ShippingRate, "providerName" | "amount" | "perUnit" | "priority" | "isActive">
+>;
 
 export interface FulfilmentQueueParams {
   productId?: string;

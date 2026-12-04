@@ -7,13 +7,14 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { toast } from "sonner";
 import { AlertTriangle, ArrowRight, CreditCard, ExternalLink, RotateCcw, Undo2, X } from "lucide-react";
 import { ApiError } from "@/lib/api/client";
-import { useRequestRefund } from "@/lib/api/hooks";
+import { useOrderUnit, useRequestRefund } from "@/lib/api/hooks";
+import { blockedCopy, buildRefundRequest, lineMoney, pricedLines, refundCap } from "@/lib/order-lines";
 import { formatCurrency, formatDateTime, humanize } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { usePermissions } from "@/components/layout/authz-provider";
 import { Badge, Button, Field, Input, Panel, PanelHeader, Textarea, Tooltip, toneForStatus } from "@/components/ui/primitives";
 import { GatewayStatusChip } from "@/components/payments/gateway-status-chip";
-import type { AdminOrderDetail, OrderMoneySummary, RefundReasonCode } from "@/lib/types";
+import type { AdminOrderDetail, LineMoneySummary, OrderMoneySummary, RefundReasonCode } from "@/lib/types";
 
 /**
  * The order's money: what was charged, collected and given back, every
@@ -58,6 +59,12 @@ export function OrderMoneyPanel({ order }: { order: AdminOrderDetail }) {
   const payments = order.payments ?? [];
   const refunds = order.refunds ?? [];
   const [requesting, setRequesting] = React.useState(false);
+  // Refunds are per line: name the line on an order with several.
+  const lineName = (id: string | null | undefined) => {
+    if (!id || !order.lines || order.lines.length < 2) return null;
+    const l = order.lines.find((x) => x.id === id);
+    return l ? `Line ${l.position}: ${l.product.name}` : null;
+  };
 
   // Without payment-royalty:read nothing money-shaped is sent. A caller who
   // may still refund (order:refund:global) gets the button on its own.
@@ -201,6 +208,12 @@ export function OrderMoneyPanel({ order }: { order: AdminOrderDetail }) {
                         {humanize(r.status)}
                       </Badge>
                       <span>{humanize(r.reasonCode ?? "")}</span>
+                      {lineName(r.orderLineId) ? (
+                        <span className="text-[11px] text-[var(--text-3)]">
+                          · {lineName(r.orderLineId)}
+                          {r.quantity ? ` · ${r.quantity} unit${r.quantity === 1 ? "" : "s"} back` : ""}
+                        </span>
+                      ) : null}
                       <GatewayStatusChip
                         status={r.gatewayStatus}
                         reason={r.gatewayFailureReason}
@@ -347,6 +360,56 @@ export interface RefundPreset {
   physicalReturnRequired?: boolean;
 }
 
+interface LineChoice {
+  id: string;
+  position: number;
+  label: string;
+  sub: string | null;
+  quantity: number;
+  /** From money.lines; null when amounts are hidden. */
+  money: LineMoneySummary | null;
+}
+
+/**
+ * The lines a refund can be raised against. Priced lines come with money
+ * access; without it the packing state still names each line (no amounts).
+ */
+function useLineChoices(order: AdminOrderDetail): LineChoice[] {
+  const priced = pricedLines(order);
+  const packing = useOrderUnit(priced ? undefined : order.id);
+  if (priced) {
+    return priced.map((l) => ({
+      id: l.id,
+      position: l.position,
+      label: l.product.name,
+      sub: l.product.code,
+      quantity: l.quantity,
+      money: lineMoney(order.money, l.id),
+    }));
+  }
+  return (packing.data?.lines ?? [])
+    .filter((l) => l.lineId)
+    .map((l) => ({
+      id: l.lineId,
+      position: l.position,
+      label: l.productName,
+      sub: l.variantLabel,
+      quantity: l.quantity,
+      money: null,
+    }));
+}
+
+/**
+ * POST /refunds (order-payments-and-refunds-api.md §6.1; multi-item-orders.md).
+ *
+ * A refund is against ONE line. With several lines the operator picks one;
+ * each shows its own balance and whether it can take a refund (one open
+ * refund blocks that line only). The amount defaults to the line's balance
+ * and can never exceed it — or what the order has left — in this form.
+ * `quantity` says how many of the line's units come back; left empty, the
+ * server decides (all on a full refund or a confirmed return, none on a
+ * goodwill refund of part of the price).
+ */
 export function RequestRefundDialog({
   order,
   onClose,
@@ -362,53 +425,68 @@ export function RequestRefundDialog({
   const request = useRequestRefund();
   const money = order.money;
   const currency = money?.currency ?? order.currency ?? "";
-  const max = money ? Number(money.refundable) : null;
+  const choices = useLineChoices(order);
+  const multiLine = choices.length > 1;
+  const windowClosed = money?.returnWindowOpen === false;
+
+  const [lineId, setLineId] = React.useState<string | null>(null);
+  // A single-line order needs no choice; with several, nothing is preselected.
+  const line = (lineId ? choices.find((c) => c.id === lineId) : null) ?? (multiLine ? null : choices[0] ?? null);
 
   const [reasonCode, setReasonCode] = React.useState<RefundReasonCode>(preset?.reasonCode ?? "DEFECTIVE_ITEM");
   const [reason, setReason] = React.useState(preset?.reason ?? "");
   const [partial, setPartial] = React.useState(false);
   const [amount, setAmount] = React.useState("");
-  const [returnRequired, setReturnRequired] = React.useState(preset?.physicalReturnRequired ?? true);
+  const [quantity, setQuantity] = React.useState("");
+  const [returnRequired, setReturnRequired] = React.useState(
+    windowClosed ? false : preset?.physicalReturnRequired ?? true
+  );
   const [touchedReturn, setTouchedReturn] = React.useState(preset?.physicalReturnRequired !== undefined);
-  const [errors, setErrors] = React.useState<Record<string, string>>({});
+  const [errors, setErrors] = React.useState<Partial<Record<"line" | "reason" | "amount" | "quantity", string>>>({});
+
+  const cap = refundCap(money, line?.id ?? null);
+  const fmtCap = cap !== null ? formatCurrency(cap.toFixed(2), currency) : null;
+  const lineBlocked = line?.money && !line.money.canRequestRefund ? line.money : null;
 
   const pickReason = (code: RefundReasonCode) => {
     setReasonCode(code);
     // Nothing to send back for these — unless the operator chose otherwise.
-    if (!touchedReturn) setReturnRequired(!REFUND_REASONS.find((r) => r.value === code)?.noReturn);
+    if (!touchedReturn && !windowClosed) setReturnRequired(!REFUND_REASONS.find((r) => r.value === code)?.noReturn);
   };
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (request.isPending) return;
-    const next: Record<string, string> = {};
-    if (!reason.trim()) next.reason = "Say why — it's on the record and shown to the buyer.";
-    let amountOut: string | undefined;
-    if (partial) {
-      const n = Number(amount);
-      if (!/^\d+(\.\d{1,2})?$/.test(amount) || n <= 0) next.amount = "An amount like 500 or 499.50.";
-      else if (max !== null && n > max) next.amount = `At most ${formatCurrency(String(max), currency)} is refundable.`;
-      else amountOut = n.toFixed(2);
+    if (request.isPending || lineBlocked) return;
+    const built = buildRefundRequest({
+      orderId: order.id,
+      orderLineId: line?.id ?? null,
+      multiLine,
+      reasonCode,
+      reason,
+      amount: partial ? amount : "",
+      quantity,
+      lineQuantity: line?.quantity ?? null,
+      physicalReturnRequired: windowClosed ? false : returnRequired,
+      cap,
+    });
+    if (!built.ok) {
+      setErrors(built.errors);
+      return;
     }
-    setErrors(next);
-    if (Object.keys(next).length) return;
-
-    request.mutate(
-      {
-        orderId: order.id,
-        reasonCode,
-        reason: reason.trim(),
-        ...(amountOut ? { amount: amountOut } : {}),
-        physicalReturnRequired: returnRequired,
+    setErrors({});
+    request.mutate(built.body, {
+      onSuccess: (r) => {
+        toast.success(`Refund of ${formatCurrency(r.amount, r.currency)} requested`);
+        onClose();
+        if (perms.canOpen("/payments/refunds")) router.push(`/payments/refunds/${r.id}`);
       },
-      {
-        onSuccess: (r) => {
-          toast.success(`Refund of ${formatCurrency(r.amount, r.currency)} requested`);
-          onClose();
-          if (perms.canOpen("/payments/refunds")) router.push(`/payments/refunds/${r.id}`);
-        },
-        onError: (err) => {
-          if (err instanceof ApiError && err.code === "PAYMENTS_AMOUNT_EXCEEDS_CAPTURE") {
+      onError: (err) => {
+        if (!(err instanceof ApiError)) {
+          toast.error("Could not request the refund.");
+          return;
+        }
+        switch (err.code) {
+          case "PAYMENTS_AMOUNT_EXCEEDS_CAPTURE": {
             const d = (err.details ?? {}) as { orderAmount?: string; alreadyRefunded?: string };
             setErrors({
               amount:
@@ -418,26 +496,36 @@ export function RequestRefundDialog({
             });
             return;
           }
-          if (err instanceof ApiError && err.status === 422) setErrors(err.fieldErrors);
-          toast.error(err instanceof ApiError ? err.validationSummary ?? err.friendly : "Could not request the refund.");
-        },
-      }
-    );
+          case "PAYMENTS_REFUND_AMOUNT_INVALID":
+            setErrors({ amount: err.friendly });
+            return;
+          case "PAYMENTS_REFUND_QUANTITY_INVALID":
+            setErrors({ quantity: err.friendly });
+            return;
+          case "PAYMENTS_ORDER_LINE_REQUIRED":
+          case "PAYMENTS_ORDER_LINE_NOT_FOUND":
+            setErrors({ line: err.friendly });
+            return;
+        }
+        if (err.status === 422) setErrors(err.fieldErrors);
+        toast.error(err.validationSummary ?? err.friendly);
+      },
+    });
   };
 
   return (
     <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="rx-overlay fixed inset-0 z-[60] bg-[rgba(0,0,0,0.5)]" />
-        <Dialog.Content className="rx-content rx-anchored fixed left-1/2 top-1/2 z-[60] w-[min(520px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 rounded-[12px] border border-[var(--hairline-strong)] bg-[var(--surface-1)] shadow-[var(--shadow-3)]">
+        <Dialog.Content className="rx-content rx-anchored fixed left-1/2 top-1/2 z-[60] flex max-h-[min(90dvh,760px)] w-[min(560px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 flex-col rounded-[12px] border border-[var(--hairline-strong)] bg-[var(--surface-1)] shadow-[var(--shadow-3)]">
           <div className="flex items-start justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3.5">
             <div>
               <Dialog.Title className="text-[14px] font-semibold text-[var(--text-1)]">
-                {preset?.title ?? "Refund this order"}
+                {preset?.title ?? (multiLine ? "Refund a line of this order" : "Refund this order")}
               </Dialog.Title>
               <Dialog.Description className="mt-0.5 text-[12px] text-[var(--text-3)]">
-                {order.productName}
-                {money ? ` · up to ${formatCurrency(money.refundable, currency)} refundable` : ""}
+                {multiLine ? `${choices.length} lines` : line?.label ?? order.productName}
+                {money ? ` · ${formatCurrency(money.refundable, currency)} refundable on the order` : ""}
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -447,12 +535,82 @@ export function RequestRefundDialog({
             </Dialog.Close>
           </div>
 
-          <form onSubmit={submit} className="space-y-4 px-4 py-4">
+          <form onSubmit={submit} className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
             {preset?.description ? (
               <p className="rounded-[8px] bg-[var(--surface-2)] px-3 py-2 text-[12px] leading-relaxed text-[var(--text-2)]">
                 {preset.description}
               </p>
             ) : null}
+
+            {multiLine ? (
+              <Field label="Line" required error={errors.line} hint="A refund is against one line. Other lines are not affected.">
+                <div
+                  role="radiogroup"
+                  aria-label="Order line"
+                  className="divide-y divide-[var(--hairline)] overflow-hidden rounded-[8px] border border-[var(--hairline)]"
+                >
+                  {choices.map((c) => {
+                    const blocked = Boolean(c.money && !c.money.canRequestRefund);
+                    const selected = line?.id === c.id;
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={selected}
+                        disabled={blocked}
+                        onClick={() => {
+                          setLineId(c.id);
+                          setQuantity("");
+                          setErrors((x) => ({ ...x, line: undefined, amount: undefined, quantity: undefined }));
+                        }}
+                        className={cn(
+                          "flex w-full items-start justify-between gap-3 px-3 py-2 text-left transition-colors",
+                          selected ? "bg-[var(--accent-dim)]" : "hover:bg-[var(--surface-2)]",
+                          blocked && "cursor-not-allowed opacity-60 hover:bg-transparent"
+                        )}
+                      >
+                        <span className="min-w-0">
+                          <span className="block truncate text-[12.5px] font-medium text-[var(--text-1)]">
+                            {c.label} <span className="font-normal text-[var(--text-3)]">× {c.quantity}</span>
+                          </span>
+                          <span className="block text-[11px] text-[var(--text-3)]">
+                            Line {c.position}
+                            {c.sub ? ` · ${c.sub}` : ""}
+                            {blocked && c.money ? ` · ${blockedCopy(c.money.refundBlockedReason)}` : ""}
+                          </span>
+                        </span>
+                        {c.money ? (
+                          <span className="tnum shrink-0 text-right text-[11.5px]">
+                            <span className="block text-[var(--text-1)]">{formatCurrency(c.money.refundable, currency)}</span>
+                            <span className="block text-[var(--text-3)]">of {formatCurrency(c.money.charged, currency)}</span>
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </Field>
+            ) : null}
+
+            {lineBlocked ? (
+              <p
+                role="alert"
+                className="flex flex-wrap items-center gap-2 rounded-[8px] bg-[var(--warning-dim)] px-3 py-2 text-[12px] text-[var(--text-1)]"
+              >
+                <AlertTriangle className="h-3.5 w-3.5 text-[var(--warning)]" aria-hidden />
+                {blockedCopy(lineBlocked.refundBlockedReason)}
+                {lineBlocked.openRefundId && perms.canOpen("/payments/refunds") ? (
+                  <Link
+                    href={`/payments/refunds/${lineBlocked.openRefundId}`}
+                    className="ml-auto text-[var(--accent-text)] hover:underline"
+                  >
+                    View refund
+                  </Link>
+                ) : null}
+              </p>
+            ) : null}
+
             <Field label="Reason" htmlFor="rf-code" required>
               <select
                 id="rf-code"
@@ -475,7 +633,7 @@ export function RequestRefundDialog({
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 placeholder="Print peeled after the first wash — photos in the support ticket."
-                autoFocus
+                autoFocus={!multiLine}
               />
             </Field>
 
@@ -495,22 +653,16 @@ export function RequestRefundDialog({
                         : "text-[var(--text-3)] hover:text-[var(--text-2)]"
                     )}
                   >
-                    {p ? "Partial amount" : `Full refund${money ? ` · ${formatCurrency(money.refundable, currency)}` : ""}`}
+                    {p ? "Partial amount" : `${multiLine ? "Whole line" : "Full refund"}${fmtCap ? ` · ${fmtCap}` : ""}`}
                   </button>
                 ))}
               </div>
-              {partial ? (
-                <p className="text-[11.5px] leading-relaxed text-[var(--warning)]">
-                  An order gets one refund: processing marks it Refunded even when the amount is
-                  partial. Make it the right amount.
-                </p>
-              ) : null}
               {partial ? (
                 <Field
                   label={`Amount${currency ? ` (${currency})` : ""}`}
                   htmlFor="rf-amount"
                   error={errors.amount}
-                  hint={max !== null ? `Up to ${formatCurrency(String(max), currency)}.` : undefined}
+                  hint={fmtCap ? `Up to ${fmtCap}${multiLine ? " on this line" : ""}.` : undefined}
                 >
                   <Input
                     id="rf-amount"
@@ -522,12 +674,41 @@ export function RequestRefundDialog({
                   />
                 </Field>
               ) : null}
+              <p className="text-[11.5px] leading-relaxed text-[var(--text-3)]">
+                The order becomes Refunded only once everything it was charged is refunded; until then it keeps its
+                status and shows the amount refunded.
+              </p>
             </div>
 
-            <label className="flex items-start gap-2.5 rounded-[8px] border border-[var(--hairline)] bg-[var(--surface-2)] px-3 py-2.5">
+            {line && line.quantity > 1 ? (
+              <Field
+                label="Units coming back"
+                htmlFor="rf-qty"
+                error={errors.quantity}
+                hint={`Optional, 1–${Math.min(5, line.quantity)}. Empty: all of the line's units on a full refund or a confirmed return, none on a partial goodwill refund. Royalty is reversed only for the units taken back.`}
+              >
+                <Input
+                  id="rf-qty"
+                  inputMode="numeric"
+                  value={quantity}
+                  invalid={!!errors.quantity}
+                  onChange={(e) => setQuantity(e.target.value.replace(/\D/g, ""))}
+                  placeholder="All"
+                  className="w-24"
+                />
+              </Field>
+            ) : null}
+
+            <label
+              className={cn(
+                "flex items-start gap-2.5 rounded-[8px] border border-[var(--hairline)] bg-[var(--surface-2)] px-3 py-2.5",
+                windowClosed && "opacity-70"
+              )}
+            >
               <input
                 type="checkbox"
-                checked={returnRequired}
+                checked={windowClosed ? false : returnRequired}
+                disabled={windowClosed}
                 onChange={(e) => {
                   setReturnRequired(e.target.checked);
                   setTouchedReturn(true);
@@ -537,9 +718,11 @@ export function RequestRefundDialog({
               <span>
                 <span className="block text-[12.5px] font-medium text-[var(--text-1)]">Item must be returned</span>
                 <span className="block text-[11.5px] leading-relaxed text-[var(--text-3)]">
-                  {returnRequired
-                    ? "Money moves only after the item is back and its tag condition is recorded."
-                    : "Nothing to send back — e.g. not delivered or a duplicate charge."}
+                  {windowClosed
+                    ? `Return window closed${money?.returnWindowEndsAt ? ` on ${formatDateTime(money.returnWindowEndsAt)}` : ""} — a refund can still be made with nothing sent back.`
+                    : returnRequired
+                      ? "Money moves only after the item is back and its tag condition is recorded."
+                      : "Nothing to send back — e.g. not delivered or a duplicate charge."}
                 </span>
               </span>
             </label>
@@ -547,12 +730,19 @@ export function RequestRefundDialog({
             {errors.amount && !partial ? <p className="text-[11px] text-[var(--danger)]">{errors.amount}</p> : null}
 
             <div className="flex items-center gap-2 pt-1">
-              <Button type="submit" variant="primary" size="sm" loading={request.isPending}>
+              <Button
+                type="submit"
+                variant="primary"
+                size="sm"
+                loading={request.isPending}
+                disabled={Boolean(lineBlocked) || (multiLine && !line) || (cap !== null && cap <= 0)}
+              >
                 Request refund
               </Button>
               <Button type="button" variant="ghost" size="sm" onClick={onClose}>
                 Cancel
               </Button>
+              {multiLine && !line ? <span className="text-[11.5px] text-[var(--text-3)]">Choose a line first.</span> : null}
             </div>
           </form>
         </Dialog.Content>

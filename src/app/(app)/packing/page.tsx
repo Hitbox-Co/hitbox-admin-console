@@ -14,7 +14,8 @@ import { DataTable, Pagination, type Column } from "@/components/ui/table";
 import { FilterRow } from "@/components/ui/filters";
 import { EmptyState, ErrorState, TableSkeleton } from "@/components/ui/states";
 import { DropPicker } from "@/components/finance/entity-pickers";
-import { UnitStateChip } from "@/components/packing/packing-ui";
+import { ProgressMeter, UnitStateChip } from "@/components/packing/packing-ui";
+import { orderSummary, packingProgress } from "@/lib/order-lines";
 import type { OrderPackingState } from "@/lib/types";
 
 /**
@@ -49,7 +50,7 @@ function QueueView() {
 
   usePageChrome({
     title: "Packing",
-    description: "Paid orders waiting for their physical unit, oldest first.",
+    description: "Paid orders with units still to scan, oldest first.",
   });
 
   const columns = React.useMemo<Column<OrderPackingState>[]>(
@@ -62,24 +63,40 @@ function QueueView() {
       {
         key: "product",
         header: "Drop",
-        cell: (r) => (
-          <div className="min-w-0">
-            <p className="truncate text-[13px] font-medium text-[var(--text-1)]">{r.productName}</p>
-            <p className="truncate font-mono text-[10.5px] text-[var(--text-3)]">{r.productCode}</p>
-          </div>
-        ),
+        cell: (r) => {
+          const s = orderSummary(r);
+          return (
+            <div className="min-w-0">
+              <p className="truncate text-[13px] font-medium text-[var(--text-1)]">
+                {s.name}
+                {s.moreLines ? (
+                  <span className="ml-1 font-normal text-[var(--text-3)]">+ {s.moreLines} more</span>
+                ) : null}
+              </p>
+              <p className="truncate font-mono text-[10.5px] text-[var(--text-3)]">{s.code}</p>
+            </div>
+          );
+        },
       },
       {
         key: "pick",
         header: "Pick",
-        cell: (r) =>
-          r.variantLabel ? (
+        cell: (r) => {
+          const s = orderSummary(r);
+          return s.hasVariant ? (
             <Badge tone="accent" className="text-[12px]">
-              {r.variantLabel}
+              {s.pick}
+              {s.moreLines ? <span className="ml-1 opacity-70">+{s.moreLines}</span> : null}
             </Badge>
           ) : (
-            <span className="text-[12px] text-[var(--text-3)]">No variant</span>
-          ),
+            <span className="text-[12px] text-[var(--text-3)]">{s.moreLines ? `Several items` : "No variant"}</span>
+          );
+        },
+      },
+      {
+        key: "progress",
+        header: "Scanned",
+        cell: (r) => <ProgressMeter progress={packingProgress(r)} />,
       },
       {
         key: "state",
@@ -189,7 +206,7 @@ function QueueView() {
         ) : null}
 
         {queue.isLoading ? (
-          <TableSkeleton rows={8} cols={6} />
+          <TableSkeleton rows={8} cols={7} />
         ) : queue.isError ? (
           <ErrorState error={queue.error} onRetry={() => queue.refetch()} />
         ) : (
@@ -207,7 +224,7 @@ function QueueView() {
                   description={
                     productId
                       ? "No paid order is waiting for this drop or variant."
-                      : "Every paid order has its unit scanned."
+                      : "Every paid order has all its units scanned."
                   }
                 />
               }
