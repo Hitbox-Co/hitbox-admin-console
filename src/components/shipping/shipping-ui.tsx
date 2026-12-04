@@ -23,6 +23,7 @@ import { humanize } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import {
   DELETE_IDLE,
+  IGNORED_RATE_MESSAGE,
   buildRateCreate,
   buildRateUpdate,
   buildWarehouseCreate,
@@ -31,9 +32,12 @@ import {
   deleteFlow,
   formatAmount,
   isFreeAmount,
+  rateIgnoredAtCheckout,
   rateTarget,
   ratesForWarehouseHref,
+  reconcileWarehouse,
   shippingFailure,
+  warehouseChoice,
   type FieldErrors,
   type RateForm,
   type ShippingFailure,
@@ -44,6 +48,7 @@ import { DropPicker, OrganizationPicker } from "@/components/finance/entity-pick
 import { Badge, Button, Field, Input, Mono, Panel, PanelHeader, Tooltip } from "@/components/ui/primitives";
 import { DataTable, type Column } from "@/components/ui/table";
 import { EmptyState, ErrorState, TableSkeleton } from "@/components/ui/states";
+import { COUNTRY_CODES, countryFlag, countryLabel, countryName } from "@/lib/countries";
 import { VENDOR_TYPES, type ShippingRate, type Warehouse } from "@/lib/types";
 
 /**
@@ -132,7 +137,11 @@ export function WarehousesPanel() {
         </div>
       ),
     },
-    { key: "country", header: "Country", cell: (w) => <span className="text-[12.5px]">{w.countryCode}</span> },
+    {
+      key: "country",
+      header: "Country",
+      cell: (w) => <span className="whitespace-nowrap text-[12.5px]">{countryLabel(w.countryCode)}</span>,
+    },
     {
       key: "owner",
       header: "Belongs to",
@@ -213,7 +222,7 @@ export function WarehousesPanel() {
     <Panel className="overflow-hidden">
       <PanelHeader
         title="Warehouses"
-        description="Where order lines ship from: the organization's default, else the platform's default. One default each."
+        description="Where order lines ship from. A warehouse only ships for markets that cover its country. One default per organization, and one for the platform."
         action={
           <span className="flex items-center gap-2">
             <Toggle checked={includeInactive} onChange={setIncludeInactive} label="Include inactive" />
@@ -302,6 +311,10 @@ function WarehouseDialog({ warehouse, onClose }: { warehouse: Warehouse | null; 
   const canOrgs = usePermissions().reaches("drop");
   const create = useCreateWarehouse();
   const update = useUpdateWarehouse();
+  const markets = useAdminMarkets({ limit: 100 });
+  const marketCountries = (markets.data?.items ?? []).flatMap((m) => m.countryCodes);
+  // A refused move to another country (409 ORDERS_WAREHOUSE_COUNTRY_MISMATCH).
+  const [moveBlocked, setMoveBlocked] = React.useState<Extract<ShippingFailure, { kind: "countryMismatch" }> | null>(null);
   const [form, setForm] = React.useState<WarehouseForm & { isActive: boolean }>({
     name: warehouse?.name ?? "",
     code: warehouse?.code ?? "",
@@ -315,12 +328,19 @@ function WarehouseDialog({ warehouse, onClose }: { warehouse: Warehouse | null; 
   const busy = create.isPending || update.isPending;
 
   const onError = (err: unknown) => {
+    const failure = shippingFailure(err);
+    if (failure.kind === "countryMismatch") {
+      setMoveBlocked(failure);
+      setErrors({ countryCode: "Rates in a market without this country are tied to this warehouse." });
+      return;
+    }
     const f = report(err, setErrors);
     if (f.kind === "gone") onClose();
   };
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
+    setMoveBlocked(null);
     if (warehouse) {
       const built = buildWarehouseUpdate(warehouse, form);
       if (!built.ok) return setErrors(built.errors);
@@ -359,16 +379,42 @@ function WarehouseDialog({ warehouse, onClose }: { warehouse: Warehouse | null; 
               className="font-mono"
             />
           </Field>
-          <Field label="Country" htmlFor="wh-cc" required error={errors.countryCode} hint="ISO alpha-2, e.g. IN.">
-            <Input
+          <Field
+            label="Country"
+            htmlFor="wh-cc"
+            required
+            error={errors.countryCode}
+            hint="It ships only for markets that cover this country."
+          >
+            <CountrySelect
               id="wh-cc"
               value={form.countryCode}
-              maxLength={2}
-              onChange={(e) => set("countryCode", e.target.value.replace(/[^A-Za-z]/g, "").toUpperCase())}
-              placeholder="IN"
+              first={marketCountries}
+              invalid={!!errors.countryCode}
+              onChange={(v) => {
+                set("countryCode", v);
+                setMoveBlocked(null);
+              }}
             />
           </Field>
         </div>
+        {warehouse && moveBlocked ? (
+          <Banner>
+            {moveBlocked.message}{" "}
+            <Link
+              href={ratesForWarehouseHref(warehouse.id, moveBlocked.marketId)}
+              onClick={onClose}
+              className="font-medium text-[var(--accent)] underline underline-offset-2"
+            >
+              Show the rates tied to {warehouse.code}
+            </Link>
+          </Banner>
+        ) : warehouse && form.countryCode && form.countryCode !== warehouse.countryCode ? (
+          <p className="text-[11.5px] leading-relaxed text-[var(--text-3)]">
+            Moving it to {countryLabel(form.countryCode)} is refused while live rates in a market without that country
+            are tied to it.
+          </p>
+        ) : null}
         <Field
           label="Organization"
           htmlFor="wh-org"
@@ -482,7 +528,24 @@ export function RatesPanel({ initial = {} }: { initial?: RateFilters }) {
       cell: (r) => {
         if (!r.warehouseId) return <span className="text-[12px] text-[var(--text-3)]">Any</span>;
         const w = warehouse(r.warehouseId);
-        return <Mono className="text-[10.5px]">{w?.code ?? r.warehouseId.slice(0, 8)}</Mono>;
+        const ignored = rateIgnoredAtCheckout(r, w, market(r.marketId));
+        return (
+          <span className="flex flex-col items-start gap-0.5">
+            <span className="flex items-center gap-1.5">
+              <Mono className="text-[10.5px]">{w?.code ?? r.warehouseId.slice(0, 8)}</Mono>
+              {w ? <CountryTag code={w.countryCode} /> : null}
+            </span>
+            {ignored ? (
+              <Tooltip content={IGNORED_RATE_MESSAGE}>
+                <span>
+                  <Badge tone="warning" className="px-1.5 py-0 text-[10px]">
+                    <AlertTriangle className="h-2.5 w-2.5" /> Outside market · ignored
+                  </Badge>
+                </span>
+              </Tooltip>
+            ) : null}
+          </span>
+        );
       },
     },
     { key: "provider", header: "Provider", cell: (r) => <span className="text-[12.5px]">{r.providerName}</span> },
@@ -611,8 +674,7 @@ export function RatesPanel({ initial = {} }: { initial?: RateFilters }) {
           <option value="">All warehouses</option>
           {(warehouses.data ?? []).map((w) => (
             <option key={w.id} value={w.id}>
-              {w.code} — {w.name}
-              {w.isActive ? "" : " (inactive)"}
+              {warehouseOption(w)}
             </option>
           ))}
           {/* Arrived by link for a warehouse not in the list (archived meanwhile). */}
@@ -770,6 +832,12 @@ function RuleExplainer() {
       <Info className="mt-[2px] h-3.5 w-3.5 shrink-0" aria-hidden />
       <div className="space-y-1">
         <p>
+          <span className="font-medium text-[var(--text-2)]">Which warehouse a line ships from:</span> the
+          organization&rsquo;s default active warehouse, else the platform&rsquo;s — but only among warehouses in one of
+          the order market&rsquo;s countries. If the market has none, rates tied to a warehouse don&rsquo;t apply; only
+          rates for any warehouse do.
+        </p>
+        <p>
           <span className="font-medium text-[var(--text-2)]">Which rate applies to a line:</span> the most specific one —
           a drop, then a category, then the whole market. At the same level, a rate tied to the line&rsquo;s warehouse
           beats one for any warehouse, then the higher priority wins. A rate tied to a different warehouse never applies.{" "}
@@ -788,7 +856,8 @@ function RateDialog({ rate, onClose }: { rate: ShippingRate | null; onClose: () 
   const create = useCreateShippingRate();
   const update = useUpdateShippingRate();
   const markets = useAdminMarkets({ limit: 100 });
-  const warehouses = useWarehouses({ includeInactive: !!rate });
+  // Edit: every warehouse, to name the fixed one. Create: see `served` below.
+  const allWarehouses = useWarehouses({ includeInactive: true }, !!rate);
   const drops = useProducts({ page: 1, limit: 100 });
   const initial = rate ? rateTarget(rate) : { kind: "market" as const };
   const [form, setForm] = React.useState<RateForm & { isActive: boolean }>({
@@ -806,9 +875,25 @@ function RateDialog({ rate, onClose }: { rate: ShippingRate | null; onClose: () 
   const [errors, setErrors] = React.useState<FieldErrors<string>>({});
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
   const busy = create.isPending || update.isPending;
-  const currency = markets.data?.items.find((m) => m.id === form.marketId)?.currency ?? "";
+  const chosenMarket = markets.data?.items.find((m) => m.id === form.marketId);
+  const currency = chosenMarket?.currency ?? "";
+
+  // Market first, then only the warehouses in that market's countries.
+  const served = useWarehouses({ marketId: form.marketId || undefined }, !rate && !!form.marketId);
+  // A failed load offers only "Any warehouse" rather than spinning forever.
+  const choice = warehouseChoice(form.marketId, served.isSuccess ? served.data : served.isError ? [] : undefined);
+  // Derived, not synced: a warehouse the new market's list no longer has is
+  // dropped (shown and sent as "Any warehouse").
+  const warehouseId = rate ? form.warehouseId : reconcileWarehouse(form.warehouseId, choice);
 
   const onError = (err: unknown) => {
+    const failure = shippingFailure(err);
+    if (failure.kind === "countryMismatch") {
+      // The list was stale (a warehouse moved meanwhile): re-read it.
+      setErrors({ warehouseId: failure.message });
+      served.refetch();
+      return;
+    }
     const f = report(err, setErrors);
     if (f.kind === "gone") onClose();
   };
@@ -822,7 +907,7 @@ function RateDialog({ rate, onClose }: { rate: ShippingRate | null; onClose: () 
       if (!built.body) return onClose();
       update.mutate({ id: rate.id, body: built.body }, { onSuccess: () => (toast.success("Rate saved"), onClose()), onError });
     } else {
-      const built = buildRateCreate(form);
+      const built = buildRateCreate({ ...form, warehouseId });
       if (!built.ok) return setErrors(built.errors);
       setErrors({});
       create.mutate(built.body, { onSuccess: () => (toast.success("Rate created"), onClose()), onError });
@@ -846,9 +931,11 @@ function RateDialog({ rate, onClose }: { rate: ShippingRate | null; onClose: () 
                 })()}
               </ReadOnly>
               <ReadOnly label="Warehouse">
-                {rate.warehouseId
-                  ? warehouses.data?.find((w) => w.id === rate.warehouseId)?.code ?? rate.warehouseId.slice(0, 8)
-                  : "Any"}
+                {(() => {
+                  if (!rate.warehouseId) return "Any";
+                  const w = allWarehouses.data?.find((x) => x.id === rate.warehouseId);
+                  return w ? `${w.code} (${countryFlag(w.countryCode)} ${w.countryCode})` : rate.warehouseId.slice(0, 8);
+                })()}
               </ReadOnly>
               <ReadOnly label="Target">
                 {initial.kind === "drop"
@@ -858,31 +945,80 @@ function RateDialog({ rate, onClose }: { rate: ShippingRate | null; onClose: () 
                     : "Whole market"}
               </ReadOnly>
             </dl>
+            {rateIgnoredAtCheckout(
+              rate,
+              allWarehouses.data?.find((w) => w.id === rate.warehouseId),
+              markets.data?.items.find((m) => m.id === rate.marketId)
+            ) ? (
+              <Banner tone="warning">{IGNORED_RATE_MESSAGE}</Banner>
+            ) : null}
           </>
         ) : (
           <>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label="Market" htmlFor="rt-market" required error={errors.marketId} hint="The rate is in its currency.">
-                <select id="rt-market" value={form.marketId} onChange={(e) => set("marketId", e.target.value)} className={selectCls}>
-                  <option value="">Choose…</option>
-                  {(markets.data?.items ?? []).map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.name} ({m.currency})
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Warehouse" htmlFor="rt-wh" error={errors.warehouseId} hint="Any: whichever the line ships from.">
-                <select id="rt-wh" value={form.warehouseId} onChange={(e) => set("warehouseId", e.target.value)} className={selectCls}>
-                  <option value="">Any warehouse</option>
-                  {(warehouses.data ?? []).map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.code} — {w.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            </div>
+            <Field
+              label="1. Market"
+              htmlFor="rt-market"
+              required
+              error={errors.marketId}
+              hint={
+                chosenMarket
+                  ? `In ${chosenMarket.currency}. Countries: ${chosenMarket.countryCodes.join(", ") || "none"}.`
+                  : "Pick the market first: the rate is in its currency, and it decides which warehouses can be used."
+              }
+            >
+              <select
+                id="rt-market"
+                value={form.marketId}
+                onChange={(e) => {
+                  set("marketId", e.target.value);
+                  setErrors((er) => ({ ...er, marketId: undefined, warehouseId: undefined }));
+                }}
+                className={selectCls}
+              >
+                <option value="">Choose…</option>
+                {(markets.data?.items ?? []).map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name} ({m.currency})
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field
+              label="2. Warehouse"
+              htmlFor="rt-wh"
+              error={errors.warehouseId}
+              hint={
+                choice.state === "pickMarket"
+                  ? "Choose a market first."
+                  : choice.state === "loading"
+                    ? "Loading the warehouses in this market's countries…"
+                    : served.isError
+                      ? "Couldn't load this market's warehouses, so only Any warehouse is offered."
+                      : choice.state === "none"
+                      ? "This market has no warehouse in its countries, so only Any warehouse is possible."
+                      : "Only warehouses in this market's countries. Any: whichever the line ships from."
+              }
+            >
+              <select
+                id="rt-wh"
+                value={warehouseId}
+                disabled={choice.state !== "some"}
+                onChange={(e) => {
+                  set("warehouseId", e.target.value);
+                  setErrors((er) => ({ ...er, warehouseId: undefined }));
+                }}
+                className={selectCls}
+              >
+                <option value="">Any warehouse</option>
+                {choice.state === "some"
+                  ? choice.options.map((w) => (
+                      <option key={w.id} value={w.id}>
+                        {warehouseOption(w)}
+                      </option>
+                    ))
+                  : null}
+              </select>
+            </Field>
 
             <Field label="Applies to" required error={errors.productId ?? errors.category}>
               <div className="space-y-2">
@@ -983,6 +1119,92 @@ function RateDialog({ rate, onClose }: { rate: ShippingRate | null; onClose: () 
 /* ------------------------------------------------------------------ */
 /* Bits                                                                */
 /* ------------------------------------------------------------------ */
+
+/** "BLR-01 — Bengaluru (🇮🇳 IN)" — every warehouse dropdown shows the country. */
+function warehouseOption(w: Warehouse) {
+  return `${w.code} — ${w.name} (${countryFlag(w.countryCode)} ${w.countryCode})${w.isActive ? "" : " · inactive"}`;
+}
+
+function CountryTag({ code }: { code: string }) {
+  return (
+    <Tooltip content={countryName(code)}>
+      <span className="inline-flex items-center gap-1 whitespace-nowrap text-[12px] text-[var(--text-2)]">
+        <span aria-hidden>{countryFlag(code)}</span>
+        <span className="font-mono text-[11px]">{code}</span>
+      </span>
+    </Tooltip>
+  );
+}
+
+/**
+ * ISO alpha-2 dropdown, upper-case values. `first` (e.g. the countries the
+ * markets cover) are listed on top.
+ */
+function CountrySelect({
+  id,
+  value,
+  onChange,
+  first = [],
+  invalid,
+}: {
+  id?: string;
+  value: string;
+  onChange: (v: string) => void;
+  first?: string[];
+  invalid?: boolean;
+}) {
+  const top = [...new Set(first.map((c) => c.toUpperCase()))].filter((c) => COUNTRY_CODES.includes(c)).sort();
+  const rest = COUNTRY_CODES.filter((c) => !top.includes(c));
+  const byName = (a: string, b: string) => countryName(a).localeCompare(countryName(b));
+  return (
+    <select
+      id={id}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      aria-invalid={invalid || undefined}
+      className={cn(selectCls, invalid && "border-[var(--danger)]")}
+    >
+      <option value="">Choose a country…</option>
+      {value && !COUNTRY_CODES.includes(value) ? <option value={value}>{value}</option> : null}
+      {top.length ? (
+        <optgroup label="In your markets">
+          {top.sort(byName).map((c) => (
+            <option key={`m-${c}`} value={c}>
+              {countryLabel(c)}
+            </option>
+          ))}
+        </optgroup>
+      ) : null}
+      <optgroup label={top.length ? "All countries" : "Countries"}>
+        {[...rest].sort(byName).map((c) => (
+          <option key={c} value={c}>
+            {countryLabel(c)}
+          </option>
+        ))}
+      </optgroup>
+    </select>
+  );
+}
+
+function Banner({ tone = "danger", children }: { tone?: "danger" | "warning"; children: React.ReactNode }) {
+  return (
+    <div
+      role="alert"
+      className={cn(
+        "flex items-start gap-2 rounded-[8px] border px-3 py-2.5 text-[12.5px] leading-relaxed text-[var(--text-1)]",
+        tone === "danger"
+          ? "border-[rgba(204,92,92,0.25)] bg-[var(--danger-dim)]"
+          : "border-[rgba(216,166,52,0.3)] bg-[var(--warning-dim)]"
+      )}
+    >
+      <AlertTriangle
+        className={cn("mt-[2px] h-3.5 w-3.5 shrink-0", tone === "danger" ? "text-[var(--danger)]" : "text-[var(--warning)]")}
+        aria-hidden
+      />
+      <div className="min-w-0">{children}</div>
+    </div>
+  );
+}
 
 function ReadOnly({ label, children }: { label: string; children: React.ReactNode }) {
   return (

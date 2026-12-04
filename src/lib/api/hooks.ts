@@ -3469,7 +3469,11 @@ export function useRecordShipment(orderId: string) {
 /* A rate change never touches orders already placed (frozen per line). */
 /* ------------------------------------------------------------------ */
 
-export function useWarehouses(params: { organizationId?: string; includeInactive?: boolean } = {}, enabled = true) {
+/** `marketId`: only warehouses in one of that market's countries (the rate form's dropdown). */
+export function useWarehouses(
+  params: { organizationId?: string; marketId?: string; includeInactive?: boolean } = {},
+  enabled = true
+) {
   return useQuery({
     ...baseOptions,
     queryKey: ["warehouses", params],
@@ -3478,6 +3482,7 @@ export function useWarehouses(params: { organizationId?: string; includeInactive
       api
         .get<unknown>("admin/orders/shipping/warehouses", {
           ...(params.organizationId ? { organizationId: params.organizationId } : {}),
+          ...(params.marketId ? { marketId: params.marketId } : {}),
           ...(params.includeInactive ? { includeInactive: "true" } : {}),
         })
         .then(unwrap<Warehouse[]>),
