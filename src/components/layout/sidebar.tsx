@@ -24,6 +24,7 @@ import {
   ShieldCheck,
   ShoppingCart,
   Sparkles,
+  Tag,
   TrendingUp,
   Boxes,
   Cpu,
@@ -78,6 +79,7 @@ const ICONS: Record<string, LucideIcon> = {
   LibraryBig,
   MicVocal,
   Gift,
+  Tag,
 };
 
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {

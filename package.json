@@ -20,6 +20,7 @@
     "docs:pdf": "node scripts/docs-to-pdf.mjs",
     "docs:api-cases": "node scripts/api-test-cases.mjs",
     "verify:orders": "tsx scripts/verify-orders.ts",
+    "verify:discounts": "tsx scripts/verify-discounts.ts",
     "verify:shipping": "tsx scripts/verify-shipping.ts"
   },
   "dependencies": {

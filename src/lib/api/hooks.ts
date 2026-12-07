@@ -12,6 +12,16 @@ import {
 import { ApiError, api, unwrap, type QueryValue } from "./client";
 import { rateDeletePath } from "@/lib/shipping";
 import type {
+  Coupon,
+  CouponRedemption,
+  CreateCouponsInput,
+  CreateCouponsResult,
+  Discount,
+  DiscountDetail,
+  DiscountInput,
+  DiscountStatus,
+  RedemptionStatus,
+  UpdateCouponInput,
   AdminArtistCollection,
   AdminArtistCollectionDetail,
   AdminArtistCollectionFilters,
@@ -4610,5 +4620,108 @@ export function useChangeExclusiveUnits(dropId: string) {
       qc.invalidateQueries({ queryKey: ["admin-drop-units", dropId] });
       qc.invalidateQueries({ queryKey: dropContentKey(dropId) });
     },
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Discounts and coupons (discounts-design.md §8.4)                    */
+/*                                                                      */
+/* Platform-wide staff only: order:read:global to read,                 */
+/* order:manage:global to change. Lists are { data: { items, total,     */
+/* page, limit } }. Every change re-reads what it touched.              */
+/* ------------------------------------------------------------------ */
+
+export function useDiscounts(params: { status?: DiscountStatus; q?: string; page: number; limit: number }) {
+  return useQuery({
+    ...baseOptions,
+    queryKey: ["discounts", params],
+    queryFn: () => api.get<unknown>("admin/discounts", { ...params }).then(unwrap<Paginated<Discount>>),
+    placeholderData: (prev) => prev,
+  });
+}
+
+export function useDiscount(id: string | undefined) {
+  return useQuery({
+    ...baseOptions,
+    queryKey: ["discount", id],
+    enabled: !!id,
+    queryFn: () => api.get<unknown>(`admin/discounts/${id}`).then(unwrap<DiscountDetail>),
+  });
+}
+
+function invalidateDiscounts(qc: ReturnType<typeof useQueryClient>, id?: string) {
+  qc.invalidateQueries({ queryKey: ["discounts"] });
+  if (id) qc.invalidateQueries({ queryKey: ["discount", id] });
+}
+
+export function useCreateDiscount() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: DiscountInput) => api.post<unknown>("admin/discounts", body).then(unwrap<Discount>),
+    onSettled: () => invalidateDiscounts(qc),
+  });
+}
+
+export function useUpdateDiscount() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: DiscountInput }) =>
+      api.patch<unknown>(`admin/discounts/${id}`, body).then(unwrap<Discount>),
+    onSettled: (_d, _e, v) => invalidateDiscounts(qc, v.id),
+  });
+}
+
+/** DELETE archives (204): every code stops working, placed orders are untouched. */
+export function useArchiveDiscount() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.delete<unknown>(`admin/discounts/${id}`),
+    onSettled: (_d, _e, id) => invalidateDiscounts(qc, id),
+  });
+}
+
+export function useDiscountCoupons(
+  discountId: string,
+  params: { q?: string; active?: "true" | "false"; page: number; limit: number }
+) {
+  return useQuery({
+    ...baseOptions,
+    queryKey: ["discount-coupons", discountId, params],
+    queryFn: () =>
+      api.get<unknown>(`admin/discounts/${discountId}/coupons`, { ...params }).then(unwrap<Paginated<Coupon>>),
+    placeholderData: (prev) => prev,
+  });
+}
+
+export function useCreateCoupons(discountId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: CreateCouponsInput) =>
+      api.post<unknown>(`admin/discounts/${discountId}/coupons`, body).then(unwrap<CreateCouponsResult>),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["discount-coupons", discountId] }),
+  });
+}
+
+export function useUpdateCoupon(discountId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: UpdateCouponInput }) =>
+      api.patch<unknown>(`admin/discounts/coupons/${id}`, body).then(unwrap<Coupon>),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["discount-coupons", discountId] }),
+  });
+}
+
+export function useDiscountRedemptions(
+  discountId: string,
+  params: { status?: RedemptionStatus; page: number; limit: number }
+) {
+  return useQuery({
+    ...baseOptions,
+    queryKey: ["discount-redemptions", discountId, params],
+    queryFn: () =>
+      api
+        .get<unknown>(`admin/discounts/${discountId}/redemptions`, { ...params })
+        .then(unwrap<Paginated<CouponRedemption>>),
+    placeholderData: (prev) => prev,
   });
 }
