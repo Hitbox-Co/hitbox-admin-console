@@ -4432,3 +4432,143 @@ export interface ExclusiveUnitsResult {
   /** Serials actually added or removed; 0 when nothing changed. */
   changed: number;
 }
+
+/* ------------------------------------------------------------------ */
+/* Discounts and coupons (discounts-design.md §8)                      */
+/*                                                                      */
+/* Every money field is an integer in minor units (paise / cents);      */
+/* percentages are basis points (1250 = 12.50 %). Dates are ISO strings. */
+/* ------------------------------------------------------------------ */
+
+export type DiscountType = "PERCENTAGE" | "FIXED_AMOUNT" | "FREE_SHIPPING";
+export type DiscountScope = "ORDER" | "PRODUCT";
+export type DiscountStatus = "DRAFT" | "ACTIVE" | "PAUSED" | "ARCHIVED";
+export type DiscountTargetKind = "PRODUCT" | "COLLECTION" | "ARTIST" | "CATEGORY";
+export type DiscountTargetMode = "INCLUDE" | "EXCLUDE";
+/** The currencies a fixed discount can be set in (the backend's enum). */
+export type DiscountCurrency = "INR" | "USD";
+export type RedemptionStatus = "RESERVED" | "REDEEMED" | "RELEASED";
+
+export interface DiscountTarget {
+  kind: DiscountTargetKind;
+  mode: DiscountTargetMode;
+  /** A drop id, collection id, artist id, or the category text. */
+  targetRef: string;
+}
+
+export interface DiscountMarket {
+  marketId: string;
+  /** Fixed discounts only: the amount off in the market currency's minor units. */
+  fixedMinor: number | null;
+  currency: DiscountCurrency | null;
+}
+
+export interface Discount {
+  id: string;
+  campaignKey: string;
+  name: string;
+  description: string | null;
+  type: DiscountType;
+  scope: DiscountScope;
+  percentBps: number | null;
+  maxDiscountMinor: number | null;
+  minOrderMinor: number | null;
+  status: DiscountStatus;
+  startsAt: string | null;
+  endsAt: string | null;
+  firstOrderOnly: boolean;
+  newUserOnly: boolean;
+  newUserWindowDays: number;
+  combinable: boolean;
+  isAutomatic: boolean;
+  priority: number;
+  maxRedemptions: number | null;
+  maxPerUser: number | null;
+  targets: DiscountTarget[];
+  /** Empty: every market. */
+  markets: DiscountMarket[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DiscountDetail extends Discount {
+  /** Orders that used it and the money taken off; cancelled orders excluded. */
+  usage: { orders: number; amountMinor: number };
+}
+
+export interface DiscountInput {
+  campaignKey?: string;
+  name?: string;
+  description?: string | null;
+  type?: DiscountType;
+  scope?: DiscountScope;
+  percentBps?: number | null;
+  maxDiscountMinor?: number | null;
+  minOrderMinor?: number | null;
+  status?: DiscountStatus;
+  startsAt?: string | null;
+  endsAt?: string | null;
+  firstOrderOnly?: boolean;
+  newUserOnly?: boolean;
+  newUserWindowDays?: number;
+  combinable?: boolean;
+  isAutomatic?: boolean;
+  priority?: number;
+  maxRedemptions?: number | null;
+  maxPerUser?: number | null;
+  /** On PATCH: replaces the whole list when sent. */
+  targets?: DiscountTarget[];
+  markets?: DiscountMarket[];
+}
+
+export interface Coupon {
+  id: string;
+  discountId: string;
+  /** Stored upper-case. */
+  code: string;
+  isActive: boolean;
+  maxRedemptions: number | null;
+  maxPerUser: number | null;
+  assignedUserId: string | null;
+  expiresAt: string | null;
+  redeemedCount: number;
+  reservedCount: number;
+  createdAt: string;
+}
+
+export interface CouponLimitsInput {
+  maxRedemptions?: number | null;
+  maxPerUser?: number | null;
+  assignedUserId?: string | null;
+  expiresAt?: string | null;
+}
+
+/** Exactly one of code, codes or generate. */
+export interface CreateCouponsInput extends CouponLimitsInput {
+  code?: string;
+  codes?: string[];
+  generate?: { count: number; prefix: string; length: number };
+}
+
+export interface CreateCouponsResult {
+  created: number;
+  /** Only when 100 or fewer were created. */
+  codes?: string[];
+}
+
+export interface UpdateCouponInput extends CouponLimitsInput {
+  isActive?: boolean;
+}
+
+export interface CouponRedemption {
+  id: string;
+  code: string;
+  orderId: string;
+  userId: string;
+  status: RedemptionStatus;
+  amountMinor: number;
+  reservedAt: string;
+  redeemedAt: string | null;
+  releasedAt: string | null;
+  releaseReason: string | null;
+}

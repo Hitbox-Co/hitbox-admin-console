@@ -340,6 +340,13 @@ function main() {
   check("finance admin cannot change shipping", permsFor("HITBOX_FINANCE_ADMIN").can("order", "manage", "global"), false);
   check("brand admin does NOT get Shipping (no global order grant)", brandAdminNav.includes("/shipping"), false);
   check("artist does NOT get Shipping", artistNav.includes("/shipping"), false);
+  // Discounts: the same globalOnly order routes (discounts-design.md §8.4).
+  check("system admin gets Discounts", navFor("HITBOX_SYSTEM_ADMIN").includes("/discounts"), true);
+  check("order manager gets Discounts", orderManagerNav.includes("/discounts"), true);
+  check("finance admin gets Discounts (read-only)", financeNav.includes("/discounts"), true);
+  check("brand admin does NOT get Discounts", brandAdminNav.includes("/discounts"), false);
+  check("artist does NOT get Discounts", artistNav.includes("/discounts"), false);
+  check("discount detail inherits /discounts", permsFor("HITBOX_SYSTEM_ADMIN").canOpen("/discounts/abc"), true);
 
   console.log("\nMedia keys off a platform-wide read grant, which `manage` subsumes\n");
   const hrefs = (keys: string[]) =>

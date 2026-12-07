@@ -341,6 +341,20 @@ export class ApiError extends Error {
       case "ORDERS_ASSIGN_CONFLICT":
         return "Another packer changed this order or unit at the same moment. Scan again.";
 
+      /* Discounts and coupons (discounts-design.md §8). The server's message names the rule. */
+      case "DISCOUNT_NOT_FOUND":
+        return "That discount doesn't exist.";
+      case "COUPON_NOT_FOUND":
+        return "That code doesn't exist.";
+      case "DISCOUNT_CAMPAIGN_KEY_TAKEN":
+        return "Another discount already uses that campaign key.";
+      case "COUPON_CODE_TAKEN":
+        return this.message || "Some of those codes already exist.";
+      case "DISCOUNT_INVALID_RULE":
+        return this.message || "That discount breaks one of the discount rules.";
+      case "COUPON_BULK_TOO_LARGE":
+        return this.message || "Too many codes in one request (1000 at most).";
+
       /* Artist self-service profile (artist-profile-api.md §9). */
       case "ARTIST_GENRE_INVALID":
         return "That genre isn't on the list. Pick one from the dropdown.";
