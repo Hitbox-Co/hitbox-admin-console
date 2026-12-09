@@ -431,6 +431,8 @@ export interface CouponCreateForm {
   maxRedemptions: string;
   maxPerUser: string;
   assignedUserId: string;
+  /** Show the code in the app's coupon list. Always off by default. */
+  isPublic: boolean;
   /** datetime-local, "" = never. */
   expiresAt: string;
 }
@@ -445,6 +447,7 @@ export const EMPTY_COUPON_FORM: CouponCreateForm = {
   maxRedemptions: "",
   maxPerUser: "",
   assignedUserId: "",
+  isPublic: false,
   expiresAt: "",
 };
 
@@ -464,6 +467,20 @@ export function parseCodeList(text: string): { codes: string[]; invalid: string[
     else codes.push(c);
   }
   return { codes, invalid };
+}
+
+/**
+ * Whether a code is sent as public. An assigned code is only ever shown to its
+ * user, so a public flag on it means nothing: it is forced off.
+ */
+export function effectivePublic(form: { isPublic: boolean; assignedUserId: string }): boolean {
+  return form.isPublic && !form.assignedUserId.trim();
+}
+
+/** The "Visibility" column: an assigned code wins over the public flag. */
+export type CouponVisibility = "public" | "assigned" | "private";
+export function couponVisibility(c: { isPublic: boolean; assignedUserId: string | null }): CouponVisibility {
+  return c.assignedUserId ? "assigned" : c.isPublic ? "public" : "private";
 }
 
 function couponLimits(form: Pick<CouponCreateForm, "maxRedemptions" | "maxPerUser" | "assignedUserId" | "expiresAt">, e: FieldErrors) {
@@ -506,6 +523,8 @@ export function buildCouponCreate(form: CouponCreateForm): Built<CreateCouponsIn
   if (Object.keys(e).length) return { ok: false, errors: e };
   // Only the limits that were filled in; null would mean the same as absent.
   for (const [k, v] of Object.entries(limits)) if (v !== null) (body as Record<string, unknown>)[k] = v;
+  // Always explicit, and never true for an assigned code.
+  body.isPublic = effectivePublic(form);
   return { ok: true, body };
 }
 
@@ -513,6 +532,7 @@ export interface CouponEditForm {
   maxRedemptions: string;
   maxPerUser: string;
   assignedUserId: string;
+  isPublic: boolean;
   expiresAt: string;
 }
 
@@ -520,12 +540,14 @@ export function couponEditForm(c: {
   maxRedemptions: number | null;
   maxPerUser: number | null;
   assignedUserId: string | null;
+  isPublic: boolean;
   expiresAt: string | null;
 }): CouponEditForm {
   return {
     maxRedemptions: c.maxRedemptions == null ? "" : String(c.maxRedemptions),
     maxPerUser: c.maxPerUser == null ? "" : String(c.maxPerUser),
     assignedUserId: c.assignedUserId ?? "",
+    isPublic: c.isPublic,
     expiresAt: isoToLocalInput(c.expiresAt),
   };
 }
@@ -533,7 +555,7 @@ export function couponEditForm(c: {
 /** PATCH body for a code: changed limits only; an emptied field is sent as null, which clears it. */
 export function buildCouponUpdate(
   form: CouponEditForm,
-  existing: { maxRedemptions: number | null; maxPerUser: number | null; assignedUserId: string | null; expiresAt: string | null }
+  existing: { maxRedemptions: number | null; maxPerUser: number | null; assignedUserId: string | null; isPublic: boolean; expiresAt: string | null }
 ): Built<UpdateCouponInput | null> {
   const e: FieldErrors = {};
   const next = couponLimits(form, e);
@@ -542,6 +564,8 @@ export function buildCouponUpdate(
   if (next.maxRedemptions !== existing.maxRedemptions) out.maxRedemptions = next.maxRedemptions;
   if (next.maxPerUser !== existing.maxPerUser) out.maxPerUser = next.maxPerUser;
   if (next.assignedUserId !== existing.assignedUserId) out.assignedUserId = next.assignedUserId;
+  const isPublic = effectivePublic(form);
+  if (isPublic !== existing.isPublic) out.isPublic = isPublic;
   if (!sameInstant(next.expiresAt, existing.expiresAt)) out.expiresAt = next.expiresAt;
   return { ok: true, body: Object.keys(out).length ? out : null };
 }

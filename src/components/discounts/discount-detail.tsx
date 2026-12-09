@@ -22,6 +22,8 @@ import {
   buildCouponUpdate,
   codesCsv,
   couponEditForm,
+  couponVisibility,
+  effectivePublic,
   discountValueLabel,
   formatMinor,
   windowState,
@@ -166,6 +168,9 @@ function Loaded({ discount: d }: { discount: DiscountDetail }) {
               ))
             )}
           </div>
+          <p className="text-[11px] text-[var(--text-3)]">
+            Public codes appear only in the markets selected here. A discount with no markets appears in every market, except fixed-amount discounts, which need a market amount.
+          </p>
           {!oneCurrency && d.usage.amountMinor > 0 ? (
             <p className="text-[11px] text-[var(--text-3)]">
               The amount off is the server&rsquo;s total across orders in every currency, so it has no single currency.
@@ -268,6 +273,18 @@ function CodesPanel({ discount, writable }: { discount: DiscountDetail; writable
       header: "Assigned to",
       cell: (c) => (c.assignedUserId ? <Mono title={c.assignedUserId}>{shortId(c.assignedUserId)}</Mono> : <span className="text-[var(--text-3)]">Anyone</span>),
     },
+    {
+      key: "visibility",
+      header: "Visibility",
+      cell: (c) => {
+        const v = couponVisibility(c);
+        return (
+          <Badge tone={v === "public" ? "positive" : "neutral"} className="whitespace-nowrap">
+            {v === "public" ? "Public" : v === "assigned" ? "Assigned" : "Private"}
+          </Badge>
+        );
+      },
+    },
     { key: "expires", header: "Expires", cell: (c) => (c.expiresAt ? formatDateTime(c.expiresAt) : <span className="text-[var(--text-3)]">Never</span>) },
     {
       key: "used",
@@ -321,7 +338,7 @@ function CodesPanel({ discount, writable }: { discount: DiscountDetail; writable
         <FilterSelect label="State" value={list.filters.active} onChange={(v) => list.setFilter("active", v)} options={["ACTIVE", "INACTIVE"]} />
       </FilterRow>
       {q.isLoading ? (
-        <TableSkeleton rows={5} cols={6} />
+        <TableSkeleton rows={5} cols={7} />
       ) : q.isError ? (
         <ErrorState error={q.error} onRetry={() => q.refetch()} />
       ) : (
@@ -461,6 +478,7 @@ function CreateCodesDialog({ discountId, onClose }: { discountId: string; onClos
           </div>
         )}
         <LimitsFields form={form} errors={errors} onChange={(k, v) => set(k, v)} />
+        <VisibilityField form={form} onChange={(v) => set("isPublic", v)} />
         <DialogButtons busy={create.isPending} label="Create" onCancel={onClose} />
       </form>
     </FormDialog>
@@ -495,9 +513,33 @@ function EditCodeDialog({ discountId, coupon, onClose }: { discountId: string; c
     <FormDialog title={`Edit ${coupon.code}`} onClose={onClose}>
       <form onSubmit={submit} className="space-y-4 px-4 py-4" noValidate>
         <LimitsFields form={form} errors={errors} onChange={(k, v) => setForm((f) => ({ ...f, [k]: v }))} clearHints />
+        <VisibilityField form={form} onChange={(v) => setForm((f) => ({ ...f, isPublic: v }))} />
         <DialogButtons busy={update.isPending} label="Save" onCancel={onClose} />
       </form>
     </FormDialog>
+  );
+}
+
+/** "Show in the app's coupon list". Off and locked for a code assigned to one user. */
+function VisibilityField({ form, onChange }: { form: { isPublic: boolean; assignedUserId: string }; onChange: (v: boolean) => void }) {
+  const assigned = !!form.assignedUserId.trim();
+  const on = effectivePublic(form);
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-[12.5px] font-medium text-[var(--text-1)]">
+          Show in the app&rsquo;s coupon list
+        </span>
+        <ActiveSwitch on={on} label="Show in the app's coupon list" disabled={assigned} onToggle={() => onChange(!form.isPublic)} />
+      </div>
+      {assigned ? (
+        <p className="text-[11.5px] text-[var(--text-3)]">Assigned codes are shown only to that user.</p>
+      ) : (
+        <p className="text-[11.5px] leading-relaxed text-[var(--text-2)]">
+          Every buyer in this discount&rsquo;s markets will see this code and can use it. Leave off for codes you share privately (influencers, support, one-off offers).
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -509,7 +551,7 @@ function LimitsFields({
 }: {
   form: CouponEditForm;
   errors: FieldErrors;
-  onChange: (k: keyof CouponEditForm, v: string) => void;
+  onChange: (k: Exclude<keyof CouponEditForm, "isPublic">, v: string) => void;
   /** Editing: say that emptying a field clears it. */
   clearHints?: boolean;
 }) {

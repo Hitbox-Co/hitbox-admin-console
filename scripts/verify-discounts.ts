@@ -31,6 +31,7 @@ import {
   buildDiscountUpdate,
   codesCsv,
   couponEditForm,
+  couponVisibility,
   discountFailure,
   discountValueLabel,
   formFromDiscount,
@@ -143,6 +144,7 @@ const couponLimits = {
   maxPerUser: z.number().int().min(1).nullable().optional(),
   assignedUserId: uuid.nullable().optional(),
   expiresAt: z.coerce.date().nullable().optional(),
+  isPublic: z.boolean().optional(),
 };
 const createCouponsSchema = z
   .object({
@@ -386,14 +388,14 @@ check("window open", windowState({ startsAt: null, endsAt: null }, now), "open")
 console.log("\nCoupon codes\n");
 const cc = (over: Partial<typeof EMPTY_COUPON_FORM>) => buildCouponCreate({ ...EMPTY_COUPON_FORM, ...over });
 const one = cc({ code: " diwali10 " });
-check("one code → upper-case, trimmed", one.ok && one.body, { code: "DIWALI10" });
+check("one code → upper-case, trimmed, private", one.ok && one.body, { code: "DIWALI10", isPublic: false });
 check("one code accepted", one.ok && accepted(createCouponsSchema, one.body), true);
 check("one code too short refused", cc({ code: "ab" }).ok, false);
 check("one code with a space refused", cc({ code: "DI WALI" }).ok, false);
 check("parse: lines, commas, repeats, case", parseCodeList("aaa1\nBBB2, aaa1;ccc3  ddd4"), { codes: ["AAA1", "BBB2", "CCC3", "DDD4"], invalid: [] });
 check("parse: invalid ones reported", parseCodeList("ok123 x b@d").invalid, ["X", "B@D"]);
 const list = cc({ mode: "list", list: "save10\nsave20\nsave10" });
-check("list → codes, deduped", list.ok && list.body, { codes: ["SAVE10", "SAVE20"] });
+check("list → codes, deduped", list.ok && list.body, { codes: ["SAVE10", "SAVE20"], isPublic: false });
 check("list accepted", list.ok && accepted(createCouponsSchema, list.body), true);
 check("list with a bad code refused", cc({ mode: "list", list: "good1\nno" }).ok, false);
 check("empty list refused", cc({ mode: "list", list: " \n " }).ok, false);
@@ -403,18 +405,35 @@ check(
   false
 );
 const gen = cc({ mode: "generate", count: "250", prefix: "diwali", length: "8" });
-check("generate → count, prefix upper-case, length", gen.ok && gen.body, { generate: { count: 250, prefix: "DIWALI", length: 8 } });
+check("generate → count, prefix upper-case, length", gen.ok && gen.body, { generate: { count: 250, prefix: "DIWALI", length: 8 }, isPublic: false });
 check("generate accepted", gen.ok && accepted(createCouponsSchema, gen.body), true);
 check("generate 1001 refused", cc({ mode: "generate", count: "1001" }).ok, false);
 check("generate length 5 refused", cc({ mode: "generate", length: "5" }).ok, false);
 check("generate prefix with a space refused", cc({ mode: "generate", prefix: "A B" }).ok, false);
 const limited = cc({ code: "VIP1", maxRedemptions: "100", maxPerUser: "1", assignedUserId: USER, expiresAt: "2026-12-31T23:59" });
-check("limits sent when filled in", limited.ok && Object.keys(limited.body).sort(), ["assignedUserId", "code", "expiresAt", "maxPerUser", "maxRedemptions"]);
+check("limits sent when filled in", limited.ok && Object.keys(limited.body).sort(), ["assignedUserId", "code", "expiresAt", "isPublic", "maxPerUser", "maxRedemptions"]);
 check("limits accepted", limited.ok && accepted(createCouponsSchema, limited.body), true);
 check("a user that isn't an id refused", cc({ code: "VIP1", assignedUserId: "bob" }).ok, false);
 
+console.log("\nShow in the app (isPublic)\n");
+check("off by default", EMPTY_COUPON_FORM.isPublic, false);
+const pubOn = (over: Partial<typeof EMPTY_COUPON_FORM>) => {
+  const r = cc(over);
+  return r.ok ? r.body.isPublic : "invalid";
+};
+check("default sends isPublic false", pubOn({ code: "OPEN1" }), false);
+check("switched on sends true", pubOn({ code: "OPEN1", isPublic: true }), true);
+check("switched on, list mode → true", pubOn({ mode: "list", list: "aaa1 bbb2", isPublic: true }), true);
+check("switched on, generate mode → true", pubOn({ mode: "generate", isPublic: true }), true);
+check("assigned user forces it off", pubOn({ code: "VIP1", isPublic: true, assignedUserId: USER }), false);
+check("a public body is accepted", accepted(createCouponsSchema, { code: "OPEN1", isPublic: true }), true);
+check("visibility: public", couponVisibility({ isPublic: true, assignedUserId: null }), "public");
+check("visibility: assigned wins over public", couponVisibility({ isPublic: true, assignedUserId: USER }), "assigned");
+check("visibility: assigned", couponVisibility({ isPublic: false, assignedUserId: USER }), "assigned");
+check("visibility: private", couponVisibility({ isPublic: false, assignedUserId: null }), "private");
+
 console.log("\nEditing a code\n");
-const coupon = { maxRedemptions: 10, maxPerUser: null, assignedUserId: USER, expiresAt: "2026-12-31T18:29:00.000Z" };
+const coupon = { maxRedemptions: 10, maxPerUser: null, assignedUserId: USER, isPublic: false, expiresAt: "2026-12-31T18:29:00.000Z" };
 const cu = (over: Partial<ReturnType<typeof couponEditForm>>) => {
   const r = buildCouponUpdate({ ...couponEditForm(coupon), ...over }, coupon);
   return r.ok ? r.body : "invalid";
@@ -425,6 +444,18 @@ check("emptied expiry → null clears it", cu({ expiresAt: "" }), { expiresAt: n
 check("limit changed → only that", cu({ maxRedemptions: "20" }), { maxRedemptions: 20 });
 check("limit emptied → null", cu({ maxRedemptions: "" }), { maxRedemptions: null });
 check("edit bodies accepted", [cu({ assignedUserId: "" }), cu({ expiresAt: "" }), cu({ maxRedemptions: "20" })].every((b) => accepted(updateCouponSchema, b)), true);
+check("edit form prefilled with isPublic", [couponEditForm(coupon).isPublic, couponEditForm({ ...coupon, isPublic: true }).isPublic], [false, true]);
+const openCoupon = { ...coupon, assignedUserId: null, isPublic: false };
+const cuOpen = (over: Partial<ReturnType<typeof couponEditForm>>) => {
+  const r = buildCouponUpdate({ ...couponEditForm(openCoupon), ...over }, openCoupon);
+  return r.ok ? r.body : "invalid";
+};
+check("untouched unassigned code → nothing to send", cuOpen({}), null);
+check("switched on → only isPublic true", cuOpen({ isPublic: true }), { isPublic: true });
+check("switched off again → only isPublic false", (() => { const r = buildCouponUpdate({ ...couponEditForm({ ...openCoupon, isPublic: true }), isPublic: false }, { ...openCoupon, isPublic: true }); return r.ok ? r.body : "invalid"; })(), { isPublic: false });
+check("assigning a public code sends the user and isPublic false", (() => { const pub = { ...openCoupon, isPublic: true }; const r = buildCouponUpdate({ ...couponEditForm(pub), assignedUserId: USER }, pub); return r.ok ? r.body : "invalid"; })(), { assignedUserId: USER, isPublic: false });
+check("assigned: switch on is not sent", cu({ isPublic: true }), null);
+check("isPublic edit bodies accepted", [cuOpen({ isPublic: true }), cu({ assignedUserId: "" })].every((b) => accepted(updateCouponSchema, b)), true);
 check("enable / disable body accepted", accepted(updateCouponSchema, { isActive: false }), true);
 
 console.log("\nCSV\n");

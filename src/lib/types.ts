@@ -4530,6 +4530,8 @@ export interface Coupon {
   maxRedemptions: number | null;
   maxPerUser: number | null;
   assignedUserId: string | null;
+  /** Listed in the app's coupon picker for every buyer in the discount's markets. No effect on an assigned code. */
+  isPublic: boolean;
   expiresAt: string | null;
   redeemedCount: number;
   reservedCount: number;
@@ -4545,6 +4547,8 @@ export interface CouponLimitsInput {
 
 /** Exactly one of code, codes or generate. */
 export interface CreateCouponsInput extends CouponLimitsInput {
+  /** Applies to every code created in the request. Server default: false. */
+  isPublic?: boolean;
   code?: string;
   codes?: string[];
   generate?: { count: number; prefix: string; length: number };
@@ -4558,6 +4562,7 @@ export interface CreateCouponsResult {
 
 export interface UpdateCouponInput extends CouponLimitsInput {
   isActive?: boolean;
+  isPublic?: boolean;
 }
 
 export interface CouponRedemption {
