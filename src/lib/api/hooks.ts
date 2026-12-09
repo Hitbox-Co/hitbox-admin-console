@@ -10,7 +10,18 @@ import {
   type UseQueryOptions,
 } from "@tanstack/react-query";
 import { ApiError, api, unwrap, type QueryValue } from "./client";
+import { rateDeletePath } from "@/lib/shipping";
 import type {
+  Coupon,
+  CouponRedemption,
+  CreateCouponsInput,
+  CreateCouponsResult,
+  Discount,
+  DiscountDetail,
+  DiscountInput,
+  DiscountStatus,
+  RedemptionStatus,
+  UpdateCouponInput,
   AdminArtistCollection,
   AdminArtistCollectionDetail,
   AdminArtistCollectionFilters,
@@ -55,6 +66,12 @@ import type {
   FulfilmentQueueParams,
   OrderPackingState,
   UnitCandidate,
+  Warehouse,
+  CreateWarehouseInput,
+  UpdateWarehouseInput,
+  ShippingRate,
+  CreateShippingRateInput,
+  UpdateShippingRateInput,
   ArtistGenre,
   ArtistImageKind,
   ArtistImageUploadUrl,
@@ -176,13 +193,10 @@ import type {
   ReleaseReopenInput,
   ResaleListResponse,
   AssetType,
-  BindTagsInput,
-  BindTagsResult,
   ProductGallery,
   ProductImageInput,
   ProductPrice,
   ProductPriceInput,
-  RetagUnitInput,
   UploadUrlResponse,
   MintResult,
   MintSkusInput,
@@ -1825,47 +1839,12 @@ export function useUploadAsset() {
 /* NFC tag manifests — sku-api.md §3a                                   */
 /* ------------------------------------------------------------------ */
 
-/**
- * Bind tags to already-minted units from a vendor manifest.
- *
- * This is the NORMAL path for any real edition: units are minted when the drop
- * is planned, and the physical tags arrive weeks later in boxes with a CSV.
- * Passing 500 UIDs to the mint call would mean knowing all 500 before a single
- * unit exists.
- *
- * Capability is `nfc-tag-claim:manage`, deliberately NOT the minting one — a
- * Drop Manager mints the edition; whoever holds tag custody binds the tags.
+/*
+ * No hooks for POST /admin/products/:id/skus/tags (bind tags) or
+ * PATCH /admin/skus/:id/tag (re-tag): those routes take a bare UID with no
+ * NTAG 424 DNA keys. Chips enter the platform only through a consignment —
+ * its manifest carries the keys, and accepting it mints the chipped units.
  */
-export function useBindTags(productId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: BindTagsInput) =>
-      api
-        .post<unknown>(`admin/products/${productId}/skus/tags`, payload)
-        .then(unwrap<BindTagsResult>),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["product-skus", productId] });
-      qc.invalidateQueries({ queryKey: ["product-sku-summary", productId] });
-      qc.invalidateQueries({ queryKey: ["admin-product", productId] });
-    },
-  });
-}
-
-/** One unit, same rules — a chip failed, or an item was re-tagged after repair. */
-export function useRetagUnit(skuId: string) {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (payload: RetagUnitInput) =>
-      api
-        .patch<unknown>(`admin/skus/${skuId}/tag`, payload)
-        .then(unwrap<SkuUnitDetail>),
-    onSuccess: (unit) => {
-      qc.setQueryData(["sku", skuId], unit);
-      qc.invalidateQueries({ queryKey: ["product-skus"] });
-      qc.invalidateQueries({ queryKey: ["product-sku-summary"] });
-    },
-  });
-}
 
 /* ------------------------------------------------------------------ */
 /* Finance — royalties, payouts, adjustments, the platform ledger      */
@@ -2830,6 +2809,25 @@ export function usePendingConsignmentCount(enabled = true) {
 }
 
 /** One consignment, live — carries `lines` and the `allotment` coverage block. */
+/**
+ * PATCH /admin/supply/batches/:batchId/lines — correct a consignment's variant
+ * lines while it is still open (UPLOADED / VALIDATED), instead of rejecting it
+ * and booking again. Lines replace the old ones and must add up to the
+ * declared quantity; chips registered without a variant are assigned to the
+ * lines oldest first. Answers with the consignment.
+ */
+export function useUpdateBatchLines(batchId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (lines: { variantId: string; quantity: number }[]) =>
+      api.patch<unknown>(`admin/supply/batches/${batchId}/lines`, { lines }).then(unwrap<SupplyBatch>),
+    onSuccess: (batch) => {
+      qc.setQueryData(["supply-batch", batchId], batch);
+      invalidateSupply(qc);
+    },
+  });
+}
+
 export function useSupplyBatch(batchId: string | undefined) {
   return useQuery({
     ...baseOptions,
@@ -3366,7 +3364,8 @@ export function useRemoveArtistImage(kind: ArtistImageKind) {
  */
 export function useOrderUnitCandidates(
   orderId: string | undefined,
-  params: { search?: string; page?: number; limit?: number },
+  /** `unitId`: the order's unit to list candidates for (default: the first waiting). */
+  params: { search?: string; unitId?: string; page?: number; limit?: number },
   enabled = true
 ) {
   return useQuery({
@@ -3375,7 +3374,7 @@ export function useOrderUnitCandidates(
     enabled: enabled && Boolean(orderId),
     placeholderData: (prev) => prev,
     queryFn: () =>
-      api.get<Paginated<UnitCandidate>>(`admin/orders/${orderId}/unit/candidates`, { ...params }),
+      api.get<Paginated<UnitCandidate>>(`admin/orders/${orderId}/units/candidates`, { ...params }),
   });
 }
 
@@ -3401,8 +3400,9 @@ export function useOrderUnit(orderId: string | undefined, enabled = true) {
     refetchOnWindowFocus: true,
     queryKey: ["order-unit", orderId],
     enabled: !!orderId && enabled,
+    // /units and /unit are the same endpoint; /units carries every line's units.
     queryFn: () =>
-      api.get<unknown>(`admin/orders/${orderId}/unit`).then(unwrap<OrderPackingState>),
+      api.get<unknown>(`admin/orders/${orderId}/units`).then(unwrap<OrderPackingState>),
   });
 }
 
@@ -3413,18 +3413,23 @@ function afterScan(qc: ReturnType<typeof useQueryClient>, state: OrderPackingSta
   qc.invalidateQueries({ queryKey: ["orders"] });
   qc.invalidateQueries({ queryKey: ["fulfilment-queue"] });
   // The placeholder went back into stock and the scanned unit left it.
-  qc.invalidateQueries({ queryKey: ["product-skus", state.productId] });
+  const drops = new Set([state.productId, ...(state.lines ?? []).map((l) => l.productId)]);
+  for (const id of drops) qc.invalidateQueries({ queryKey: ["product-skus", id] });
   qc.invalidateQueries({ queryKey: ["skus"] });
   qc.invalidateQueries({ queryKey: ["order-unit-candidates"] });
 }
 
-/** Scan a unit FOR this order. A double scan of the same unit is a 200 no-op. */
+/**
+ * Scan a unit FOR this order. With `unitId` it fills that unit; without, the
+ * first waiting unit the item fits. A double scan of the same unit is a 200
+ * no-op. The order stays PAID until the LAST unit is scanned.
+ */
 export function useAssignOrderUnit(orderId: string) {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (body: AssignOrderUnitInput) =>
       api
-        .post<unknown>(`admin/orders/${orderId}/unit`, body)
+        .post<unknown>(`admin/orders/${orderId}/units`, body)
         .then(unwrap<OrderPackingState>),
     onSuccess: (state) => afterScan(qc, state),
   });
@@ -3463,6 +3468,124 @@ export function useRecordShipment(orderId: string) {
     mutationFn: (body: RecordShipmentInput) =>
       api.post<unknown>(`admin/orders/${orderId}/shipment`, body).then(unwrap<AdminOrderDetail>),
     onSuccess: (detail) => afterShipment(qc, orderId, detail),
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Shipping setup — warehouses and rates (shipping-rates.md)           */
+/*                                                                      */
+/* Platform-wide staff only: order:read:global to read,                 */
+/* order:manage:global to change. Lists come back as { data: [...] }.    */
+/* A rate change never touches orders already placed (frozen per line). */
+/* ------------------------------------------------------------------ */
+
+/** `marketId`: only warehouses in one of that market's countries (the rate form's dropdown). */
+export function useWarehouses(
+  params: { organizationId?: string; marketId?: string; includeInactive?: boolean } = {},
+  enabled = true
+) {
+  return useQuery({
+    ...baseOptions,
+    queryKey: ["warehouses", params],
+    enabled,
+    queryFn: () =>
+      api
+        .get<unknown>("admin/orders/shipping/warehouses", {
+          ...(params.organizationId ? { organizationId: params.organizationId } : {}),
+          ...(params.marketId ? { marketId: params.marketId } : {}),
+          ...(params.includeInactive ? { includeInactive: "true" } : {}),
+        })
+        .then(unwrap<Warehouse[]>),
+  });
+}
+
+export function useCreateWarehouse() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: CreateWarehouseInput) =>
+      api.post<unknown>("admin/orders/shipping/warehouses", body).then(unwrap<Warehouse>),
+    // A new default clears the old one server-side, so re-read the whole list.
+    onSettled: () => qc.invalidateQueries({ queryKey: ["warehouses"] }),
+  });
+}
+
+export function useUpdateWarehouse() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: UpdateWarehouseInput }) =>
+      api.patch<unknown>(`admin/orders/shipping/warehouses/${id}`, body).then(unwrap<Warehouse>),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["warehouses"] }),
+  });
+}
+
+/** Soft delete (204). Its code can never be reused. */
+export function useArchiveWarehouse() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.delete<unknown>(`admin/orders/shipping/warehouses/${id}`),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["warehouses"] });
+      qc.invalidateQueries({ queryKey: ["shipping-rates"] });
+    },
+  });
+}
+
+export function useShippingRates(
+  params: { marketId?: string; warehouseId?: string; productId?: string; includeInactive?: boolean } = {},
+  enabled = true
+) {
+  return useQuery({
+    ...baseOptions,
+    queryKey: ["shipping-rates", params],
+    enabled,
+    queryFn: () =>
+      api
+        .get<unknown>("admin/orders/shipping/rates", {
+          ...(params.marketId ? { marketId: params.marketId } : {}),
+          ...(params.warehouseId ? { warehouseId: params.warehouseId } : {}),
+          ...(params.productId ? { productId: params.productId } : {}),
+          ...(params.includeInactive ? { includeInactive: "true" } : {}),
+        })
+        .then(unwrap<ShippingRate[]>),
+  });
+}
+
+export function useCreateShippingRate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: CreateShippingRateInput) =>
+      api.post<unknown>("admin/orders/shipping/rates", body).then(unwrap<ShippingRate>),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["shipping-rates"] }),
+  });
+}
+
+export function useUpdateShippingRate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: UpdateShippingRateInput }) =>
+      api.patch<unknown>(`admin/orders/shipping/rates/${id}`, body).then(unwrap<ShippingRate>),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["shipping-rates"] }),
+  });
+}
+
+/** Archive (204): stops applying, history kept. Re-reads after a 404 too. */
+export function useArchiveShippingRate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.delete<unknown>(rateDeletePath(id, false)),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["shipping-rates"] }),
+  });
+}
+
+/**
+ * Delete for good (204) — only a rate that never priced an order. One that
+ * did gets 409 ORDERS_SHIPPING_RATE_IN_USE: archive it instead.
+ */
+export function useDeleteShippingRate() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.delete<unknown>(rateDeletePath(id, true)),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["shipping-rates"] }),
   });
 }
 
@@ -4497,5 +4620,108 @@ export function useChangeExclusiveUnits(dropId: string) {
       qc.invalidateQueries({ queryKey: ["admin-drop-units", dropId] });
       qc.invalidateQueries({ queryKey: dropContentKey(dropId) });
     },
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Discounts and coupons (discounts-design.md §8.4)                    */
+/*                                                                      */
+/* Platform-wide staff only: order:read:global to read,                 */
+/* order:manage:global to change. Lists are { data: { items, total,     */
+/* page, limit } }. Every change re-reads what it touched.              */
+/* ------------------------------------------------------------------ */
+
+export function useDiscounts(params: { status?: DiscountStatus; q?: string; page: number; limit: number }) {
+  return useQuery({
+    ...baseOptions,
+    queryKey: ["discounts", params],
+    queryFn: () => api.get<unknown>("admin/discounts", { ...params }).then(unwrap<Paginated<Discount>>),
+    placeholderData: (prev) => prev,
+  });
+}
+
+export function useDiscount(id: string | undefined) {
+  return useQuery({
+    ...baseOptions,
+    queryKey: ["discount", id],
+    enabled: !!id,
+    queryFn: () => api.get<unknown>(`admin/discounts/${id}`).then(unwrap<DiscountDetail>),
+  });
+}
+
+function invalidateDiscounts(qc: ReturnType<typeof useQueryClient>, id?: string) {
+  qc.invalidateQueries({ queryKey: ["discounts"] });
+  if (id) qc.invalidateQueries({ queryKey: ["discount", id] });
+}
+
+export function useCreateDiscount() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: DiscountInput) => api.post<unknown>("admin/discounts", body).then(unwrap<Discount>),
+    onSettled: () => invalidateDiscounts(qc),
+  });
+}
+
+export function useUpdateDiscount() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: DiscountInput }) =>
+      api.patch<unknown>(`admin/discounts/${id}`, body).then(unwrap<Discount>),
+    onSettled: (_d, _e, v) => invalidateDiscounts(qc, v.id),
+  });
+}
+
+/** DELETE archives (204): every code stops working, placed orders are untouched. */
+export function useArchiveDiscount() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.delete<unknown>(`admin/discounts/${id}`),
+    onSettled: (_d, _e, id) => invalidateDiscounts(qc, id),
+  });
+}
+
+export function useDiscountCoupons(
+  discountId: string,
+  params: { q?: string; active?: "true" | "false"; page: number; limit: number }
+) {
+  return useQuery({
+    ...baseOptions,
+    queryKey: ["discount-coupons", discountId, params],
+    queryFn: () =>
+      api.get<unknown>(`admin/discounts/${discountId}/coupons`, { ...params }).then(unwrap<Paginated<Coupon>>),
+    placeholderData: (prev) => prev,
+  });
+}
+
+export function useCreateCoupons(discountId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: CreateCouponsInput) =>
+      api.post<unknown>(`admin/discounts/${discountId}/coupons`, body).then(unwrap<CreateCouponsResult>),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["discount-coupons", discountId] }),
+  });
+}
+
+export function useUpdateCoupon(discountId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }: { id: string; body: UpdateCouponInput }) =>
+      api.patch<unknown>(`admin/discounts/coupons/${id}`, body).then(unwrap<Coupon>),
+    onSettled: () => qc.invalidateQueries({ queryKey: ["discount-coupons", discountId] }),
+  });
+}
+
+export function useDiscountRedemptions(
+  discountId: string,
+  params: { status?: RedemptionStatus; page: number; limit: number }
+) {
+  return useQuery({
+    ...baseOptions,
+    queryKey: ["discount-redemptions", discountId, params],
+    queryFn: () =>
+      api
+        .get<unknown>(`admin/discounts/${discountId}/redemptions`, { ...params })
+        .then(unwrap<Paginated<CouponRedemption>>),
+    placeholderData: (prev) => prev,
   });
 }

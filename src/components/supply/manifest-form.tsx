@@ -5,9 +5,19 @@ import { toast } from "sonner";
 import { AlertTriangle, Cpu, Download, FileUp, Info, Lock } from "lucide-react";
 import { ApiError } from "@/lib/api/client";
 import { formatNumber } from "@/lib/format";
-import { chunkManifest, countByVariant, formatManifest, parseManifest } from "@/lib/manifest";
+import {
+  chunkManifest,
+  countByVariant,
+  emptyEntry,
+  entriesFromRows,
+  entriesToCsv,
+  entryIndexes,
+  parseManifest,
+  type ManifestEntry,
+} from "@/lib/manifest";
 import { chipProgressText } from "@/components/supply/consignment-lifecycle";
-import { Badge, Button, Field, Mono, Panel, Textarea } from "@/components/ui/primitives";
+import { ManifestRows } from "@/components/supply/manifest-rows";
+import { Badge, Button, Field, Mono, Panel } from "@/components/ui/primitives";
 import {
   SUPPLY_MANIFEST_MAX,
   type SupplyBatch,
@@ -32,6 +42,8 @@ import {
 interface ManifestOutcome {
   dryRun: boolean;
   registered: number;
+  /** Rows that carried chip keys. A count, never the keys. */
+  withKeys: number;
   /** Row numbers are positions in the whole manifest, never UIDs. */
   duplicates: { row: number; reason: string }[];
   batch: TagManifestResult["batch"] | null;
@@ -65,7 +77,9 @@ export function ManifestForm({
   commitBlockedReason?: string;
   onCommitted?: (registered: number) => void;
 }) {
-  const [raw, setRaw] = React.useState("");
+  // One way in: the chip table (UID + its three keys). A CSV is loaded INTO the
+  // table — so there is one place to read, check and fix every row.
+  const [entries, setEntries] = React.useState<ManifestEntry[]>(() => [emptyEntry()]);
   const [pending, setPending] = React.useState(false);
   const [outcome, setOutcome] = React.useState<ManifestOutcome | null>(null);
   const fileRef = React.useRef<HTMLInputElement>(null);
@@ -77,14 +91,29 @@ export function ManifestForm({
     batchLines.length === 1 ? batchLines[0].variantId : ""
   );
 
+  const source = React.useMemo(() => entriesToCsv(entries), [entries]);
   const parsed = React.useMemo(
     () =>
-      parseManifest(raw, {
+      parseManifest(source, {
         lines: batchLines,
         defaultVariantId: defaultVariantId || undefined,
       }),
-    [raw, batchLines, defaultVariantId]
+    [source, batchLines, defaultVariantId]
   );
+  // Manifest row N is the N-th non-blank editor row.
+  const rowProblems = React.useMemo(() => {
+    const out = new Map<number, string[]>();
+    const indexes = entryIndexes(entries);
+    for (const p of parsed.problems) {
+      const at = indexes[p.row - 1];
+      if (at === undefined) continue;
+      out.set(at, [...(out.get(at) ?? []), p.message]);
+    }
+    return out;
+  }, [entries, parsed.problems]);
+
+  const resetInput = (rows: typeof parsed.rows = []) =>
+    setEntries(rows.length > 0 ? entriesFromRows(rows) : [emptyEntry()]);
   // Lines this manifest would overfill — refused with SUPPLY_LINE_QUANTITY_EXCEEDED.
   const overfull = React.useMemo(() => {
     const counts = countByVariant(parsed.rows);
@@ -107,9 +136,20 @@ export function ManifestForm({
     overDeclared ||
     pending;
 
+  // The file's rows land in the table; anything wrong is shown under its row.
   const loadFile = async (file: File) => {
-    setRaw(await file.text());
+    const text = await file.text();
+    const check = parseManifest(text, {
+      lines: batchLines,
+      defaultVariantId: defaultVariantId || undefined,
+    });
+    if (check.rows.length === 0) {
+      toast.error("No chip rows found in that file. It needs a header line with a uid column.");
+      return;
+    }
+    setEntries(entriesFromRows(check.rows));
     setOutcome(null);
+    toast.success(`${formatNumber(check.rows.length)} rows loaded${check.problems.length ? ` — ${check.problems.length} to fix` : ""}`);
   };
 
   const run = async (dryRun: boolean) => {
@@ -118,6 +158,7 @@ export function ManifestForm({
     const agg: ManifestOutcome = {
       dryRun,
       registered: 0,
+      withKeys: 0,
       duplicates: [],
       batch: null,
       lines: undefined,
@@ -129,6 +170,7 @@ export function ManifestForm({
       try {
         const result = await submit({ dryRun, tags: chunks[i] });
         agg.registered += result.registered;
+        agg.withKeys += result.withKeys ?? 0;
         agg.batch = result.batch;
         agg.lines = result.lines;
         agg.duplicates.push(
@@ -149,7 +191,7 @@ export function ManifestForm({
         agg.duplicates.push(...rows.map((d) => ({ ...d, row: d.row + offset })));
         if (chunks.length > 1 || lineDetail || raced) agg.failure = { chunk: i + 1, message };
         // Keep exactly what was not written, so "Register" resumes.
-        if (!dryRun && i > 0) setRaw(formatManifest(parsed.rows.slice(offset), batchLines));
+        if (!dryRun && i > 0) resetInput(parsed.rows.slice(offset));
         if (!dryRun && agg.registered > 0) onCommitted?.(agg.registered);
         setOutcome(agg.duplicates.length || agg.failure ? agg : null);
         toast.error(
@@ -166,7 +208,8 @@ export function ManifestForm({
     setPending(false);
     if (!dryRun) {
       toast.success(`${formatNumber(agg.registered)} chips registered`);
-      setRaw("");
+      // Nothing of the upload is kept on screen — keys included.
+      resetInput();
       onCommitted?.(agg.registered);
     }
   };
@@ -178,6 +221,18 @@ export function ManifestForm({
         <span>
           {disabledReason ??
             "This consignment has been decided, and a decided consignment takes no more rows. Appending would change counts somebody has already signed off."}
+        </span>
+      </p>
+    );
+  }
+
+  if (remaining === 0 && batch.rowsReceived > 0 && !outcome) {
+    return (
+      <p className="flex items-start gap-2 rounded-[8px] border border-[var(--hairline-strong)] bg-[var(--surface-2)] px-3 py-2.5 text-[12px] leading-relaxed text-[var(--text-2)]">
+        <Lock className="mt-[1px] h-3.5 w-3.5 shrink-0" aria-hidden />
+        <span>
+          All {formatNumber(batch.quantity)} declared chips are registered, so there&rsquo;s nothing left to add. The
+          declared quantity is a ceiling — a carton that holds more needs a new consignment.
         </span>
       </p>
     );
@@ -197,7 +252,14 @@ export function ManifestForm({
           ) : null}
           , <Mono className="text-[10px]">qc_status</Mono>,{" "}
           <Mono className="text-[10px]">qc_notes</Mono>
-          {split ? "" : " (no variant column — this consignment has no variants)"}. A
+          {split ? "" : " (no variant column — this consignment has no variants)"}, and
+          the keys written onto each chip, required on every row:{" "}
+          <Mono className="text-[10px]">key0</Mono>,{" "}
+          <Mono className="text-[10px]">key1</Mono>,{" "}
+          <Mono className="text-[10px]">key2</Mono> (32 hex each — stored
+          encrypted, never shown again). The UID is the chip&rsquo;s 14-hex UID.
+          Once the consignment is accepted, each chip becomes an unclaimed unit
+          that can be claimed in the app. A
           UID may contain <Mono className="text-[10px]">:</Mono>,{" "}
           <Mono className="text-[10px]">-</Mono> or spaces; an empty qc_status
           means PENDING. Dry run first — it checks everything and writes
@@ -252,8 +314,7 @@ export function ManifestForm({
       ) : null}
 
       <Field
-        label="Chip UIDs"
-        htmlFor="manifest"
+        label="New chips — one per row: UID and its Key 00 / 01 / 02"
         hint={`${formatNumber(count)} read · ${formatNumber(
           remaining
         )} still declared on this consignment · ${
@@ -262,16 +323,14 @@ export function ManifestForm({
             : `at most ${formatNumber(SUPPLY_MANIFEST_MAX)} per call`
         }`}
       >
-        <Textarea
-          id="manifest"
-          rows={10}
-          value={raw}
-          onChange={(e) => {
-            setRaw(e.target.value);
+        <ManifestRows
+          entries={entries}
+          onChange={(next) => {
+            setEntries(next);
             setOutcome(null);
           }}
-          placeholder={"04:A3:9B:2C:5D:6E:80\n04A39B2C5D6E81\n04-a3-9b-2c-5d-6e-82"}
-          className="font-mono text-[12px]"
+          lines={batchLines}
+          problems={rowProblems}
         />
       </Field>
 
@@ -295,7 +354,7 @@ export function ManifestForm({
             fix before sending
           </p>
           <p className="mt-0.5 text-[11px] text-[var(--text-3)]">
-            Rows count from the first line under the header.
+            Each problem is also shown under its row. Empty rows are skipped and not counted.
           </p>
           <ul className="mt-1.5 max-h-32 space-y-0.5 overflow-y-auto">
             {parsed.problems.slice(0, 50).map((p, i) => (
@@ -480,10 +539,28 @@ function ManifestResult({
       {outcome.batch ? (
         <div className="grid grid-cols-2 gap-x-6 gap-y-2 px-3 pb-3 sm:grid-cols-4">
           <Figure label={outcome.dryRun ? "Would add" : "Added"} value={outcome.registered} />
+          {outcome.withKeys > 0 ? (
+            <Figure label={outcome.dryRun ? "Would store keys" : "Keys stored"} value={outcome.withKeys} />
+          ) : null}
           <Figure label="Chips on consignment" value={outcome.batch.rowsReceived} />
           <Figure label="Passed / pending QC" value={outcome.batch.rowsAccepted} />
           <Figure label="Failed QC" value={outcome.batch.rowsRejected} />
         </div>
+      ) : null}
+
+      {/* A chip registered without keys gets no NfcTagKey row, so every tap of
+          it is refused (NO_KEYS) and it can never be claimed in the app.
+          This console has no screen to add keys afterwards. */}
+      {outcome.registered > outcome.withKeys ? (
+        <p className="flex items-start gap-2 border-t border-[var(--hairline)] px-3 py-2 text-[12px] leading-relaxed text-[var(--text-1)]">
+          <AlertTriangle className="mt-[1px] h-3.5 w-3.5 shrink-0 text-[var(--warning)]" aria-hidden />
+          <span>
+            {formatNumber(outcome.registered - outcome.withKeys)}{" "}
+            {outcome.registered - outcome.withKeys === 1 ? "chip has" : "chips have"} no keys
+            {outcome.dryRun ? " in this file" : ""}. The app can&rsquo;t verify or claim a chip
+            until its key0, key1 and key2 are on record — include them in the manifest.
+          </span>
+        </p>
       ) : null}
 
       {outcome.batch && !outcome.dryRun ? (

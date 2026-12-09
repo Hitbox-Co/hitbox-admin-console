@@ -3,10 +3,18 @@
 import * as React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, ExternalLink, RefreshCw } from "lucide-react";
+import { ArrowLeft, ExternalLink } from "lucide-react";
 import { ApiError } from "@/lib/api/client";
 import { useAdminOrder, useAssignOrderUnit, useOrderUnit } from "@/lib/api/hooks";
 import { formatDateTime, humanize } from "@/lib/format";
+import {
+  buildScanBody,
+  findUnit,
+  nextWaitingUnit,
+  orderSummary,
+  packingProgress,
+  pickLabel,
+} from "@/lib/order-lines";
 import { usePageChrome } from "@/components/layout/app-shell";
 import { usePermissions } from "@/components/layout/authz-provider";
 import { PageGuard } from "@/components/layout/page-guard";
@@ -15,32 +23,35 @@ import { ErrorState } from "@/components/ui/states";
 import {
   AvailableUnits,
   ConfirmDialog,
-  PackedCard,
   PackingSlipButton,
   PickCard,
+  ProgressMeter,
   ScanErrorCard,
   ScanStation,
   ShipAction,
   StatusFlow,
+  UnitsBoard,
   failure,
   success,
   type Feedback,
   type ScanStationHandle,
 } from "@/components/packing/packing-ui";
-import type { AssignOrderUnitInput, UnitScan } from "@/lib/types";
+import type { UnitScan } from "@/lib/types";
 
 /**
- * Packing one order (order-unit-assignment-api.md §5, §6).
+ * Packing one order (order-unit-assignment-api.md §5, §6; multi-item-orders.md §4b).
  *
- *   PAID ──scan──▶ PROCESSING ──ship──▶ SHIPPED
+ *   PAID ──scan every unit──▶ PROCESSING ──ship──▶ SHIPPED
  *
- * The PICK card is the biggest thing on the page: what to take off the shelf.
- * A PROVISIONAL order's unit is only checkout's placeholder, so it is never
- * shown as something to find — the packer takes ANY matching item.
+ * An order can hold several lines and several units; each is scanned on its
+ * own. Without a chosen unit a scan goes to the first waiting unit the item
+ * fits — the server decides — so a packer can just scan items in any order.
+ * Choosing "Scan this one" aims the next scan at a particular unit (unitId).
+ * The order stays PAID until the LAST unit is scanned; Ship unlocks only on
+ * `readyToShip`.
  *
- * The scan box is always focused. A scan that hits an order already packed
- * with a DIFFERENT unit is refused (409 ORDERS_UNIT_ALREADY_ASSIGNED); the
- * page asks, and on confirm resends the same scan with replace: true.
+ * Replacing a packed unit is explicit: "Replace" on that unit, or a confirm
+ * after the server refuses a scan with 409 ORDERS_UNIT_ALREADY_ASSIGNED.
  */
 export default function PackingDetailPage() {
   return (
@@ -69,43 +80,50 @@ function PackingDetail({ orderId }: { orderId: string }) {
   const scanRef = React.useRef<ScanStationHandle>(null);
 
   const [feedback, setFeedback] = React.useState<Feedback | null>(null);
-  /** The packer chose "Replace item": the next scan swaps the packed unit. */
-  const [replaceNext, setReplaceNext] = React.useState(false);
-  const [confirmReplaceItem, setConfirmReplaceItem] = React.useState(false);
-  /** A scan refused because the order is already packed — asks before resending. */
-  const [pendingReplace, setPendingReplace] = React.useState<{ body: UnitScan; assignedSkuCode: string | null } | null>(null);
+  /** A waiting unit the packer chose; null = the server's choice. */
+  const [targetId, setTargetId] = React.useState<string | null>(null);
+  /** An assigned unit being swapped; the next scan replaces it. */
+  const [replaceId, setReplaceId] = React.useState<string | null>(null);
+  const [confirmReplace, setConfirmReplace] = React.useState<string | null>(null);
+  /** A scan refused because what it fits is already packed — asks before resending. */
+  const [pendingReplace, setPendingReplace] = React.useState<{ scan: UnitScan; unitId: string | null } | null>(null);
 
+  const summary = state ? orderSummary(state) : null;
   usePageChrome({
     title: state ? `Pack ${state.publicCode}` : "Packing",
-    description: state ? state.productName : undefined,
+    description: summary ? summary.name + (summary.moreLines ? ` + ${summary.moreLines} more` : "") : undefined,
   });
 
-  const send = React.useCallback(
-    (body: AssignOrderUnitInput) => {
-      const label = scannedText(body);
-      assign.mutate(body, {
-        onSuccess: (s) => {
-          setFeedback(success(s, label));
-          setReplaceNext(false);
-          setPendingReplace(null);
-        },
-        onError: (err) => {
-          setFeedback(failure(err, label));
-          if (err instanceof ApiError && err.code === "ORDERS_UNIT_ALREADY_ASSIGNED" && !body.replace) {
-            const d = (err.details ?? {}) as { assignedSkuCode?: string | null };
-            const { replace: _omit, ...scan } = body;
-            void _omit;
-            setPendingReplace({ body: scan as UnitScan, assignedSkuCode: d.assignedSkuCode ?? null });
-          }
-          if (err instanceof ApiError && err.code === "ORDERS_ASSIGN_CONFLICT") query.refetch();
-          setTimeout(() => scanRef.current?.focus(), 0);
-        },
-      });
-    },
-    [assign, query]
-  );
+  const focusScan = () => setTimeout(() => scanRef.current?.focus(), 0);
 
-  const onScan = (scan: UnitScan) => send({ ...scan, ...(replaceNext ? { replace: true } : {}) } as AssignOrderUnitInput);
+  const send = (scan: UnitScan, opts: { unitId: string | null; replace: boolean }) => {
+    const label = scannedText(scan);
+    assign.mutate(buildScanBody(scan, opts), {
+      onSuccess: (s) => {
+        setFeedback(success(s, label));
+        setPendingReplace(null);
+        setReplaceId(null);
+        // The chosen unit is filled: back to "any waiting unit".
+        if (targetId && findUnit(s, targetId)?.unit.state !== "PROVISIONAL") setTargetId(null);
+      },
+      onError: (err) => {
+        setFeedback(failure(err, label));
+        if (err instanceof ApiError && err.code === "ORDERS_UNIT_ALREADY_ASSIGNED" && !opts.replace) {
+          setPendingReplace({ scan, unitId: opts.unitId });
+        }
+        // The order moved under us (another packer, a refund): re-read it.
+        if (err instanceof ApiError && (err.code === "ORDERS_ASSIGN_CONFLICT" || (err.code === "ORDERS_UNIT_NOT_FOUND" && opts.unitId))) {
+          setTargetId(null);
+          setReplaceId(null);
+          query.refetch();
+        }
+        focusScan();
+      },
+    });
+  };
+
+  const onScan = (scan: UnitScan) =>
+    send(scan, { unitId: replaceId ?? targetId, replace: Boolean(replaceId) });
 
   if (query.isLoading) {
     return (
@@ -127,9 +145,12 @@ function PackingDetail({ orderId }: { orderId: string }) {
     );
   }
 
-  const assigned = state.unitState === "ASSIGNED";
+  const progress = packingProgress(state);
   const shipped = state.status === "SHIPPED" || state.status === "DELIVERED";
   const scannable = canScan && state.unitState !== "NONE" && !shipped;
+  const replacing = replaceId ? findUnit(state, replaceId) : null;
+  const target = replacing ?? findUnit(state, targetId) ?? nextWaitingUnit(state);
+  const confirmUnit = findUnit(state, confirmReplace);
 
   return (
     <div className="space-y-4">
@@ -139,13 +160,17 @@ function PackingDetail({ orderId }: { orderId: string }) {
       <Panel className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
         <div className="flex flex-wrap items-center gap-2">
           <Mono className="text-[12px]">{state.publicCode}</Mono>
-          <span className="text-[13px] font-medium text-[var(--text-1)]">{state.productName}</span>
+          <span className="text-[13px] font-medium text-[var(--text-1)]">
+            {summary?.name}
+            {summary?.moreLines ? <span className="font-normal text-[var(--text-3)]"> + {summary.moreLines} more</span> : null}
+          </span>
           <Badge tone={toneForStatus(state.status)} dot>
             {humanize(state.status)}
           </Badge>
           <span className="text-[11.5px] text-[var(--text-3)]">placed {formatDateTime(state.placedAt)}</span>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {progress.total > 0 ? <ProgressMeter progress={progress} /> : null}
           <StatusFlow status={state.status} />
           {perms.canOpen("/orders") ? (
             <Link
@@ -160,22 +185,23 @@ function PackingDetail({ orderId }: { orderId: string }) {
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-5">
         <div className="min-w-0 space-y-4 xl:col-span-3">
-          <PickCard state={state} />
-
           {state.unitState === "NONE" ? (
             <Panel className="px-4 py-3 text-[13px] text-[var(--text-2)]">
               Nothing to pack — this order holds no stock (unpaid or cancelled).
             </Panel>
-          ) : null}
+          ) : (
+            <PickCard target={shipped ? null : target} progress={progress} replacing={Boolean(replacing)} />
+          )}
 
-          {scannable ? (
+          {scannable && (target || replacing) ? (
             <Panel className="space-y-3 p-4">
-              {replaceNext ? (
+              {replacing ? (
                 <p className="flex items-center justify-between gap-2 rounded-[8px] bg-[var(--warning-dim)] px-3 py-2 text-[12.5px] text-[var(--text-1)]">
                   <span>
-                    <strong>Replacing</strong> {state.unit?.skuCode} — scan the new item. The current one goes back into stock.
+                    <strong>Replacing</strong> <span className="font-mono">{replacing.unit.unit.skuCode}</span> — scan
+                    the new item. The current one goes back into stock.
                   </span>
-                  <Button variant="ghost" size="sm" onClick={() => setReplaceNext(false)}>
+                  <Button variant="ghost" size="sm" onClick={() => setReplaceId(null)}>
                     Cancel
                   </Button>
                 </p>
@@ -183,42 +209,69 @@ function PackingDetail({ orderId }: { orderId: string }) {
               <ScanStation
                 ref={scanRef}
                 busy={assign.isPending}
-                productCode={state.productCode}
+                productCode={target?.line.productCode ?? state.productCode}
                 onScan={onScan}
                 allowSerial
-                placeholder={assigned && !replaceNext ? "Already packed — scan to check, or use Replace item" : undefined}
+                placeholder={
+                  target && progress.total > 1 && !replacing
+                    ? `Scan item ${target.index} of ${progress.total} — ${pickLabel(target.line)}`
+                    : undefined
+                }
               />
               {feedback?.kind === "error" ? (
-                <ScanErrorCard feedback={feedback} expectedLabel={state.variantLabel} />
+                <ScanErrorCard feedback={feedback} expectedLabel={target ? pickLabel(target.line) : state.variantLabel} />
+              ) : feedback?.kind === "success" && !progress.complete ? (
+                <p role="status" className="rounded-[8px] bg-[var(--positive-dim)] px-3 py-2 text-[12.5px] font-medium text-[var(--positive)]">
+                  Scanned {feedback.scanned}. {progress.total - progress.assigned} more to go.
+                </p>
               ) : null}
             </Panel>
-          ) : !canScan && state.unitState === "PROVISIONAL" ? (
+          ) : !canScan && !progress.complete && state.unitState !== "NONE" ? (
             <Panel className="px-4 py-3 text-[12.5px] text-[var(--text-3)]">
               You can view this order. Scanning and shipping need order:manage.
             </Panel>
           ) : null}
 
-          <PackedCard state={state}>
-            <PackingSlipButton state={state} order={order.data} />
-            {canScan && !shipped && !replaceNext ? (
-              <Button variant="ghost" size="sm" onClick={() => setConfirmReplaceItem(true)}>
-                <RefreshCw className="h-3.5 w-3.5" />
-                Replace item
-              </Button>
-            ) : null}
-          </PackedCard>
+          <UnitsBoard
+            state={state}
+            targetId={target && !replacing && target.unit.state === "PROVISIONAL" && targetId ? target.unit.unitId : null}
+            replaceId={replaceId}
+            canScan={scannable}
+            onTarget={(id) => {
+              setReplaceId(null);
+              setTargetId(id);
+              setFeedback(null);
+              focusScan();
+            }}
+            onReplace={(id) => setConfirmReplace(id)}
+          />
 
-          {state.unitState === "PROVISIONAL" && state.unit ? (
+          {progress.complete ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <PackingSlipButton state={state} order={order.data} />
+            </div>
+          ) : state.unitState === "PROVISIONAL" ? (
             <p className="text-[11.5px] text-[var(--text-3)]">
-              Checkout is holding a placeholder unit for this order. It returns to stock when you scan
-              a different matching item — you don&rsquo;t need to find it.
+              Checkout is holding placeholder units for this order. Each returns to stock when you scan a
+              different matching item — you don&rsquo;t need to find them.
             </p>
           ) : null}
         </div>
 
         <aside className="min-w-0 space-y-4 xl:col-span-2">
           <Panel className="overflow-hidden">
-            <PanelHeader title="Ship" description={state.readyToShip ? "Packed and ready." : shipped ? undefined : "Unlocks after the item is scanned."} />
+            <PanelHeader
+              title="Ship"
+              description={
+                state.readyToShip
+                  ? "Packed and ready."
+                  : shipped
+                    ? undefined
+                    : progress.total > 1
+                      ? `Unlocks once every item is scanned (${progress.assigned} of ${progress.total}).`
+                      : "Unlocks after the item is scanned."
+              }
+            />
             <div className="px-4 py-3">
               {canScan ? (
                 <ShipAction orderId={orderId} readyToShip={state.readyToShip} status={state.status} />
@@ -228,46 +281,55 @@ function PackingDetail({ orderId }: { orderId: string }) {
             </div>
           </Panel>
 
-          {scannable && (!assigned || replaceNext) ? (
+          {scannable && target ? (
             <AvailableUnits
               state={state}
+              target={target}
               busy={assign.isPending}
-              onPick={(skuCode) => send({ skuCode, ...(replaceNext ? { replace: true } : {}) })}
+              onPick={(skuCode) =>
+                send({ skuCode }, { unitId: replaceId ?? target.unit.unitId ?? null, replace: Boolean(replaceId) })
+              }
             />
           ) : null}
         </aside>
       </div>
 
       <ConfirmDialog
-        open={confirmReplaceItem}
-        title="Replace the packed item?"
+        open={!!confirmReplace}
+        title="Replace this packed item?"
         body={
           <>
-            The next scan swaps <span className="font-mono">{state.unit?.skuCode}</span> for the item you
-            scan. The current one goes back into stock — take it out of the parcel.
+            The next scan swaps <span className="font-mono">{confirmUnit?.unit.unit.skuCode}</span>
+            {confirmUnit ? ` (${pickLabel(confirmUnit.line)})` : ""} for the item you scan. The current one goes
+            back into stock — take it out of the parcel.
           </>
         }
         confirmLabel="Scan replacement"
         onCancel={() => {
-          setConfirmReplaceItem(false);
+          setConfirmReplace(null);
           scanRef.current?.focus();
         }}
         onConfirm={() => {
-          setConfirmReplaceItem(false);
-          setReplaceNext(true);
+          setReplaceId(confirmReplace);
+          setTargetId(null);
+          setConfirmReplace(null);
           setFeedback(null);
-          setTimeout(() => scanRef.current?.focus(), 0);
+          focusScan();
         }}
       />
 
       <ConfirmDialog
         open={!!pendingReplace}
-        title="This order is already packed"
+        title={progress.total > 1 ? "Those items are already packed" : "This order is already packed"}
         body={
           <>
-            It&rsquo;s packed with{" "}
-            <span className="font-mono">{pendingReplace?.assignedSkuCode ?? state.unit?.skuCode ?? "another unit"}</span>.
-            Replace it with the item you just scanned? The current one goes back into stock.
+            {pendingReplace?.unitId
+              ? "The unit you chose is already packed."
+              : progress.total > 1
+                ? "Every unit this item fits is already packed."
+                : "It already has a packed item."}{" "}
+            Replace {pendingReplace?.unitId || progress.total === 1 ? "it" : "the first of them"} with the item you just
+            scanned? The current one goes back into stock.
           </>
         }
         confirmLabel="Replace it"
@@ -277,7 +339,7 @@ function PackingDetail({ orderId }: { orderId: string }) {
           scanRef.current?.focus();
         }}
         onConfirm={() => {
-          if (pendingReplace) send({ ...pendingReplace.body, replace: true } as AssignOrderUnitInput);
+          if (pendingReplace) send(pendingReplace.scan, { unitId: pendingReplace.unitId, replace: true });
         }}
       />
     </div>

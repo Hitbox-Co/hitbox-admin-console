@@ -469,6 +469,14 @@ const ROUTE_ACCESS: Record<string, (p: Permissions) => boolean> = {
   // the order list. Scanning and shipping (order:manage) are gated in-page.
   "/packing": (p) => p.canRead("order"),
   "/packing/scan": (p) => p.can("order", "manage"),
+  // Shipping setup (shipping-rates.md): warehouses and rates are globalOnly
+  // server-side — a rate decides what every buyer pays. Writes (order:manage
+  // global) are gated in the panels.
+  "/shipping": (p) => p.can("order", "read", "global"),
+  // Discounts and coupons (discounts-design.md §8.4): globalOnly order
+  // routes, like shipping. order:read to view; every write needs
+  // order:manage (platform-wide) and is gated on the page.
+  "/discounts": (p) => p.can("order", "read", "global"),
   "/finance": (p) => p.canReadFinanceModule(),
   "/finance/ledger": (p) => p.canReadFinanceModule() && p.financeScope() !== "own",
   "/finance/adjustments": (p) => p.canReadFinanceModule() && p.financeScope() !== "own",
@@ -626,6 +634,22 @@ export const NAV_ITEMS: NavItem[] = [
     icon: "PackageCheck",
     group: "Commerce",
     visible: (p) => p.canOpen("/packing"),
+  },
+  {
+    // Warehouses and per-market shipping rates — platform-wide staff only.
+    href: "/shipping",
+    label: "Shipping",
+    icon: "Truck",
+    group: "Commerce",
+    visible: (p) => p.canOpen("/shipping"),
+  },
+  {
+    // Campaigns and coupon codes — platform-wide staff only, like Shipping.
+    href: "/discounts",
+    label: "Discounts",
+    icon: "Tag",
+    group: "Commerce",
+    visible: (p) => p.canOpen("/discounts"),
   },
   {
     // Open refunds by what they're waiting on — the counterpart of Packing.

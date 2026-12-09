@@ -951,6 +951,10 @@ export interface OrderPayment {
 /** A refund as embedded on the order detail (order-payments-and-refunds-api.md §2). */
 export interface OrderRefund {
   id: string;
+  /** The order line it is against (multi-item-orders.md). Null only on a refund older than lines. */
+  orderLineId?: string | null;
+  /** Units it takes back; null = decided by the rules (all on a full refund, none on goodwill). */
+  quantity?: number | null;
   status: string;
   reasonCode: string;
   reason: string;
@@ -980,7 +984,49 @@ export type RefundBlockedReason =
   | "NO_PERMISSION"
   | "ORDER_NOT_REFUNDABLE"
   | "REFUND_IN_PROGRESS"
+  /** Buyer screens only — staff never get it. */
+  | "RETURN_WINDOW_CLOSED"
   | "FULLY_REFUNDED";
+
+/** money.lines[] — one order line's refund balance (order-payments-and-refunds-api.md §3). */
+export interface LineMoneySummary {
+  lineId: string;
+  position: number;
+  charged: string;
+  refunded: string;
+  refundInProgress: string;
+  /** The line's balance, never more than the order has left. */
+  refundable: string;
+  canRequestRefund: boolean;
+  refundBlockedReason: RefundBlockedReason | string | null;
+  openRefundId: string | null;
+}
+
+/**
+ * GET /admin/orders/:id → lines[] (multi-item-orders.md). Frozen at checkout:
+ * a later price, tax or shipping-rate change never alters them. Sent only
+ * with payment-royalty:read, like every other money field.
+ */
+export interface OrderLine {
+  id: string;
+  position: number;
+  product: { id: string; name: string; code: string };
+  quantity: number;
+  /** Tax included. */
+  unitPrice: string;
+  /** unitPrice × quantity, tax included. */
+  subtotal: string;
+  /** e.g. "0.180". */
+  taxRate: string;
+  /** Inside the subtotal, not on top of it. */
+  taxAmount: string;
+  /** On top of the subtotal, untaxed. */
+  shippingAmount: string;
+  discountAmount: string;
+  /** subtotal + shipping − discount. */
+  lineTotal: string;
+  refundedAmount: string;
+}
 
 /**
  * The order's money, worked out server-side (§3) — use it for the headline
@@ -1003,9 +1049,16 @@ export interface OrderMoneySummary {
   refundFailed?: string;
   /** charged − refunded: the most a new refund may ask for. */
   refundable: string;
+  /** With lines: true when SOME line can be refunded. */
   canRequestRefund: boolean;
   refundBlockedReason: RefundBlockedReason | string | null;
   openRefundId: string | null;
+  /** deliveredAt + the return window; null until delivered. */
+  returnWindowEndsAt?: string | null;
+  /** False: no return can be placed by anyone (staff may still refund with nothing sent back). */
+  returnWindowOpen?: boolean;
+  /** One per order line; empty for an order with no line rows. */
+  lines?: LineMoneySummary[];
 }
 
 export interface AdminOrderDetail extends AdminOrderRow {
@@ -1027,6 +1080,8 @@ export interface AdminOrderDetail extends AdminOrderRow {
   refunds?: OrderRefund[];
   /** Only with payment-royalty:read. */
   money?: OrderMoneySummary;
+  /** The order's lines, priced. Only with payment-royalty:read. */
+  lines?: OrderLine[];
   /** When payment settled; null until PAID. */
   paidAt?: string | null;
   unitAssignedById?: string | null;
@@ -1147,6 +1202,11 @@ export interface ProductSkuUnit {
 export interface AdminProductDetail {
   id: string;
   groupCode: string;
+  /**
+   * Not sent by the backend yet — requested as the explicit "this drop's
+   * products carry no chip" flag. Absent → treated as chip-bearing.
+   */
+  carriesChips?: boolean | null;
   name: string;
   description: string | null;
   vertical: string | null;
@@ -2584,6 +2644,10 @@ export type NfcTagCondition = "INTACT" | "DAMAGED" | "MISSING" | "TAMPERED";
 export interface Refund {
   id: string;
   orderId: string;
+  /** The order line it is against. */
+  orderLineId?: string | null;
+  /** Units it takes back; null = decided by the rules. */
+  quantity?: number | null;
   requestedById: string;
   reason: string;
   reasonCode: RefundReasonCode | string;
@@ -2628,6 +2692,10 @@ export type RefundActionCode =
 /** POST /refunds — omit `amount` for a full refund. */
 export interface RequestRefundInput {
   orderId: string;
+  /** Required when the order has several lines (PAYMENTS_ORDER_LINE_REQUIRED). */
+  orderLineId?: string;
+  /** 1–5, at most the line's quantity: how many units come back. */
+  quantity?: number;
   reasonCode: RefundReasonCode;
   reason: string;
   amount?: string;
@@ -2892,6 +2960,21 @@ export const SUPPLY_ITEM_TYPES: SupplyItemType[] = VENDOR_TYPES;
  */
 export const CHIP_BEARING_ITEM_TYPES: SupplyItemType[] = VENDOR_TYPES;
 
+/**
+ * Do this drop's products carry an NFC chip? Then units are only ever minted
+ * by accepting a consignment (chips arrive with their 424 DNA keys), never by
+ * Add SKUs or the create form's units step, which would mint chipless units
+ * that can't be given a chip later.
+ *
+ * Every drop does, until the backend says otherwise with an explicit flag
+ * (`carriesChips: false`). Guessing from `category` was tried and failed: it
+ * is free text, so "CARD" (not TRADING_CARD) read as chip-free and Add SKUs
+ * came back on a trading-card drop.
+ */
+export function isChipBearingDrop(drop: { carriesChips?: boolean | null }): boolean {
+  return drop.carriesChips !== false;
+}
+
 export interface SupplyBatch {
   id: string;
   vendorId: string;
@@ -3010,6 +3093,14 @@ export interface TagManifestRow {
   variantId?: string;
   qcStatus?: TagQcStatus;
   qcNotes?: string;
+  /**
+   * The chip's own NTAG 424 DNA keys, as the vendor wrote them onto it: Key 00
+   * (master), Key 01 (decrypts e), Key 02 (checks c). 32 hex each, all three or
+   * none. The API wraps them on the way in and never returns them.
+   */
+  key0?: string;
+  key1?: string;
+  key2?: string;
 }
 
 export interface TagManifestInput {
@@ -3022,6 +3113,8 @@ export interface TagManifestResult {
   batchId: string;
   dryRun: boolean;
   registered: number;
+  /** Of those, rows that carried chip keys (stored wrapped). A count, never the keys. */
+  withKeys?: number;
   /** Offending rows are identified BY POSITION, never by UID. */
   duplicates: { row: number; reason: string }[];
   batch: {
@@ -3058,6 +3151,12 @@ export interface NfcTagRow {
   qcStatus: TagQcStatus;
   qcReportedAt: string | null;
   qcNotes: string | null;
+  /** The variant of the goods the chip is embedded in, when the manifest said. */
+  variantId?: string | null;
+  /** ACTIVE keys on file — never the keys themselves. */
+  hasActiveKeys?: boolean;
+  /** A tap can be verified: BOUND or ACTIVE, with ACTIVE keys. */
+  verifiable?: boolean;
   lifecycleState: TagLifecycleState;
   lastTapCounter: number;
   tamperStatus: string | null;
@@ -3633,6 +3732,8 @@ export type OrderUnitState = "PROVISIONAL" | "ASSIGNED" | "NONE";
 
 /** GET /admin/orders/:orderId/unit/candidates — a unit a scan would accept for this order. */
 export interface UnitCandidate {
+  /** A tap on its chip can be verified (BOUND/ACTIVE with active keys). */
+  chipVerifiable?: boolean;
   skuId: string;
   skuCode: string;
   serialNumber: number;
@@ -3672,9 +3773,46 @@ export interface OrderPackingState {
   } | null;
   unitAssignedAt: string | null;
   unitAssignedById: string | null;
-  /** Assigned and PROCESSING. */
+  /** Every unit assigned and the order PROCESSING. */
   readyToShip: boolean;
+  /** Units to pack in all (refunded-and-restocked ones excluded). Absent on older backends. */
+  unitsTotal?: number;
+  unitsAssigned?: number;
+  /** Every line with its units, to scan one by one. Absent on older backends. */
+  lines?: PackingLine[];
   placedAt: string;
+}
+
+export interface PackingItem {
+  skuId: string;
+  skuCode: string;
+  serialNumber: number;
+  tagId: string | null;
+  variantId: string | null;
+}
+
+/** One physical unit of an order line. */
+export interface PackingLineUnit {
+  /** Send back as `unitId` to aim a scan at this unit. */
+  unitId: string;
+  state: "PROVISIONAL" | "ASSIGNED";
+  /** ASSIGNED: the item in the parcel. PROVISIONAL: only checkout's placeholder. */
+  unit: PackingItem;
+  assignedAt: string | null;
+  assignedById: string | null;
+}
+
+export interface PackingLine {
+  lineId: string;
+  position: number;
+  productId: string;
+  productCode: string;
+  productName: string;
+  variantId: string | null;
+  variantLabel: string | null;
+  variantCode: string | null;
+  quantity: number;
+  units: PackingLineUnit[];
 }
 
 /** Exactly ONE of tagId / skuCode / serialNumber. */
@@ -3686,10 +3824,74 @@ export type UnitScan =
 export type AssignOrderUnitInput = UnitScan & {
   /** Swap a unit that is already assigned. */
   replace?: boolean;
+  /** The order's unit this scan is for. Omit: the first waiting unit the item fits. */
+  unitId?: string;
 };
 
 /** Scan-first: serialNumber is ambiguous without an order, so it is refused. */
 export type AssignByScanInput = { tagId: string } | { skuCode: string };
+
+/* ---- Shipping setup (shipping-rates.md) --------------------------- */
+
+export interface Warehouse {
+  id: string;
+  name: string;
+  /** Upper-case, unique forever (archived ones included). */
+  code: string;
+  countryCode: string;
+  /** Null: a platform warehouse any organization may ship from. */
+  organizationId: string | null;
+  isDefault: boolean;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateWarehouseInput {
+  name: string;
+  code: string;
+  countryCode: string;
+  organizationId?: string;
+  isDefault?: boolean;
+}
+
+export type UpdateWarehouseInput = Partial<Pick<Warehouse, "name" | "countryCode" | "isDefault" | "isActive">>;
+
+export interface ShippingRate {
+  id: string;
+  marketId: string;
+  /** Null: whichever warehouse the line ships from. */
+  warehouseId: string | null;
+  providerName: string;
+  /** A rate aims at one drop, one category, or (both null) the whole market. */
+  productId: string | null;
+  category: string | null;
+  /** Market currency, tax included. "0.00" = free. */
+  amount: string;
+  /** True: charged per unit; false: once per order line. */
+  perUnit: boolean;
+  /** -1000..1000; higher wins a tie. */
+  priority: number;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateShippingRateInput {
+  marketId: string;
+  warehouseId?: string;
+  providerName: string;
+  productId?: string;
+  category?: string;
+  amount: string;
+  perUnit?: boolean;
+  priority?: number;
+}
+
+/** A rate can't be retargeted: archive it and create a new one. */
+export type UpdateShippingRateInput = Partial<
+  Pick<ShippingRate, "providerName" | "amount" | "perUnit" | "priority" | "isActive">
+>;
 
 export interface FulfilmentQueueParams {
   productId?: string;
@@ -4229,4 +4431,149 @@ export interface ExclusiveUnitsResult {
   serialNumbers: number[];
   /** Serials actually added or removed; 0 when nothing changed. */
   changed: number;
+}
+
+/* ------------------------------------------------------------------ */
+/* Discounts and coupons (discounts-design.md §8)                      */
+/*                                                                      */
+/* Every money field is an integer in minor units (paise / cents);      */
+/* percentages are basis points (1250 = 12.50 %). Dates are ISO strings. */
+/* ------------------------------------------------------------------ */
+
+export type DiscountType = "PERCENTAGE" | "FIXED_AMOUNT" | "FREE_SHIPPING";
+export type DiscountScope = "ORDER" | "PRODUCT";
+export type DiscountStatus = "DRAFT" | "ACTIVE" | "PAUSED" | "ARCHIVED";
+export type DiscountTargetKind = "PRODUCT" | "COLLECTION" | "ARTIST" | "CATEGORY";
+export type DiscountTargetMode = "INCLUDE" | "EXCLUDE";
+/** The currencies a fixed discount can be set in (the backend's enum). */
+export type DiscountCurrency = "INR" | "USD";
+export type RedemptionStatus = "RESERVED" | "REDEEMED" | "RELEASED";
+
+export interface DiscountTarget {
+  kind: DiscountTargetKind;
+  mode: DiscountTargetMode;
+  /** A drop id, collection id, artist id, or the category text. */
+  targetRef: string;
+}
+
+export interface DiscountMarket {
+  marketId: string;
+  /** Fixed discounts only: the amount off in the market currency's minor units. */
+  fixedMinor: number | null;
+  currency: DiscountCurrency | null;
+}
+
+export interface Discount {
+  id: string;
+  campaignKey: string;
+  name: string;
+  description: string | null;
+  type: DiscountType;
+  scope: DiscountScope;
+  percentBps: number | null;
+  maxDiscountMinor: number | null;
+  minOrderMinor: number | null;
+  status: DiscountStatus;
+  startsAt: string | null;
+  endsAt: string | null;
+  firstOrderOnly: boolean;
+  newUserOnly: boolean;
+  newUserWindowDays: number;
+  combinable: boolean;
+  isAutomatic: boolean;
+  priority: number;
+  maxRedemptions: number | null;
+  maxPerUser: number | null;
+  targets: DiscountTarget[];
+  /** Empty: every market. */
+  markets: DiscountMarket[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DiscountDetail extends Discount {
+  /** Orders that used it and the money taken off; cancelled orders excluded. */
+  usage: { orders: number; amountMinor: number };
+}
+
+export interface DiscountInput {
+  campaignKey?: string;
+  name?: string;
+  description?: string | null;
+  type?: DiscountType;
+  scope?: DiscountScope;
+  percentBps?: number | null;
+  maxDiscountMinor?: number | null;
+  minOrderMinor?: number | null;
+  status?: DiscountStatus;
+  startsAt?: string | null;
+  endsAt?: string | null;
+  firstOrderOnly?: boolean;
+  newUserOnly?: boolean;
+  newUserWindowDays?: number;
+  combinable?: boolean;
+  isAutomatic?: boolean;
+  priority?: number;
+  maxRedemptions?: number | null;
+  maxPerUser?: number | null;
+  /** On PATCH: replaces the whole list when sent. */
+  targets?: DiscountTarget[];
+  markets?: DiscountMarket[];
+}
+
+export interface Coupon {
+  id: string;
+  discountId: string;
+  /** Stored upper-case. */
+  code: string;
+  isActive: boolean;
+  maxRedemptions: number | null;
+  maxPerUser: number | null;
+  assignedUserId: string | null;
+  /** Listed in the app's coupon picker for every buyer in the discount's markets. No effect on an assigned code. */
+  isPublic: boolean;
+  expiresAt: string | null;
+  redeemedCount: number;
+  reservedCount: number;
+  createdAt: string;
+}
+
+export interface CouponLimitsInput {
+  maxRedemptions?: number | null;
+  maxPerUser?: number | null;
+  assignedUserId?: string | null;
+  expiresAt?: string | null;
+}
+
+/** Exactly one of code, codes or generate. */
+export interface CreateCouponsInput extends CouponLimitsInput {
+  /** Applies to every code created in the request. Server default: false. */
+  isPublic?: boolean;
+  code?: string;
+  codes?: string[];
+  generate?: { count: number; prefix: string; length: number };
+}
+
+export interface CreateCouponsResult {
+  created: number;
+  /** Only when 100 or fewer were created. */
+  codes?: string[];
+}
+
+export interface UpdateCouponInput extends CouponLimitsInput {
+  isActive?: boolean;
+  isPublic?: boolean;
+}
+
+export interface CouponRedemption {
+  id: string;
+  code: string;
+  orderId: string;
+  userId: string;
+  status: RedemptionStatus;
+  amountMinor: number;
+  reservedAt: string;
+  redeemedAt: string | null;
+  releasedAt: string | null;
+  releaseReason: string | null;
 }

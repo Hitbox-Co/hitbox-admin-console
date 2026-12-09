@@ -74,9 +74,11 @@ export function packerError(err: unknown): PackerError {
       };
     }
     case "ORDERS_UNIT_NOT_FOUND":
+      // Two causes: nothing matches the scan, or the chosen unit left the
+      // order (refunded meanwhile). The server's message says which.
       return out("Unknown tag or code — scan again.", "warning");
     case "ORDERS_UNIT_ALREADY_ASSIGNED":
-      return out("This order is already packed with another unit.", "warning");
+      return out("Every unit this item fits is already packed.", "warning");
     case "ORDERS_NOT_ASSIGNABLE":
       return out("This order isn't waiting to be packed.", "warning");
     case "ORDERS_NO_WAITING_ORDER":
@@ -84,7 +86,7 @@ export function packerError(err: unknown): PackerError {
     case "ORDERS_ASSIGN_CONFLICT":
       return out("Someone else just scanned this — scan again.", "warning");
     case "ORDERS_UNIT_NOT_ASSIGNED":
-      return out("Scan the item before shipping.", "warning");
+      return out("Scan every item before shipping.", "warning");
     case "ORDERS_NOT_FOUND":
       return out("Order not found.", "danger");
     case "VALIDATION_ERROR":

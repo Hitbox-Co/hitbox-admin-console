@@ -206,7 +206,13 @@ export class ApiError extends Error {
       case "SUPPLY_VARIANT_NOT_IN_BATCH":
         return "A row names a variant that isn't one of this consignment's lines. Nothing was written.";
       case "SUPPLY_LINE_QUANTITY_EXCEEDED":
-        return "That would put more chips on a variant than its line declares. Nothing was written.";
+        return this.message || "That would put more chips on a variant than its line declares. Nothing was written.";
+      case "SUPPLY_LINES_QUANTITY_MISMATCH":
+        return this.message || "The variant lines must add up to the consignment's declared quantity.";
+      case "SUPPLY_LINES_LOCKED":
+        return this.message || "A registered chip is on a variant those lines would drop. Keep that variant on a line.";
+      case "SUPPLY_VARIANT_LINES_REQUIRED":
+        return this.message || "This drop's type needs variants, so the consignment must be booked per variant.";
 
       /* Unit inventory. */
       case "SKUS_BATCH_REJECTED":
@@ -309,13 +315,45 @@ export class ApiError extends Error {
       case "ORDERS_UNIT_NOT_ASSIGNED":
         return "Scan the physical unit for this order before marking it shipped.";
       case "ORDERS_UNIT_NOT_FOUND":
-        return "Nothing matches that scan. Check the tag or code and try again.";
+        // Also: a unitId that isn't on this order (the order changed — reload).
+        return this.message || "Nothing matches that scan. Check the tag or code and try again.";
       case "ORDERS_NO_WAITING_ORDER":
         return "No order is waiting for that item — put it back on the shelf.";
       case "ORDERS_UNIT_ALREADY_ASSIGNED":
-        return "This order already has a different unit. Use Replace item to swap it.";
+        return "Every unit this item fits is already packed. Use Replace on a unit to swap it.";
+
+      /* Shipping setup (shipping-rates.md). */
+      case "ORDERS_WAREHOUSE_NOT_FOUND":
+        return "That warehouse doesn't exist or was archived.";
+      case "ORDERS_SHIPPING_RATE_NOT_FOUND":
+        return "That shipping rate doesn't exist or was archived.";
+      case "ORDERS_SHIPPING_REFERENCE_NOT_FOUND":
+        return this.message || "A market, drop, warehouse or organization in the form doesn't exist.";
+      case "ORDERS_WAREHOUSE_CODE_TAKEN":
+        return "Another warehouse (archived ones included) already uses that code. Codes are never reused.";
+      case "ORDERS_WAREHOUSE_HAS_RATES":
+        return "Active shipping rates are still tied to this warehouse. Archive or retarget those rates first.";
+      case "ORDERS_WAREHOUSE_COUNTRY_MISMATCH":
+        // 400 on a rate (warehouse outside the market), 409 on moving a warehouse.
+        return this.message || "That warehouse's country isn't one of the market's countries.";
+      case "ORDERS_SHIPPING_RATE_IN_USE":
+        return "This rate has been used on an order, so it can only be archived.";
       case "ORDERS_ASSIGN_CONFLICT":
         return "Another packer changed this order or unit at the same moment. Scan again.";
+
+      /* Discounts and coupons (discounts-design.md §8). The server's message names the rule. */
+      case "DISCOUNT_NOT_FOUND":
+        return "That discount doesn't exist.";
+      case "COUPON_NOT_FOUND":
+        return "That code doesn't exist.";
+      case "DISCOUNT_CAMPAIGN_KEY_TAKEN":
+        return "Another discount already uses that campaign key.";
+      case "COUPON_CODE_TAKEN":
+        return this.message || "Some of those codes already exist.";
+      case "DISCOUNT_INVALID_RULE":
+        return this.message || "That discount breaks one of the discount rules.";
+      case "COUPON_BULK_TOO_LARGE":
+        return this.message || "Too many codes in one request (1000 at most).";
 
       /* Artist self-service profile (artist-profile-api.md §9). */
       case "ARTIST_GENRE_INVALID":
@@ -553,7 +591,17 @@ export class ApiError extends Error {
       case "PAYMENTS_NOT_REFUNDABLE":
         return "This order cannot be refunded in its current state.";
       case "PAYMENTS_AMOUNT_EXCEEDS_CAPTURE":
-        return "The refund is larger than what was actually captured on this order.";
+        return "The refund is larger than what is left on this line or this order.";
+      case "PAYMENTS_ORDER_LINE_REQUIRED":
+        return "This order has several lines — choose the line to refund.";
+      case "PAYMENTS_ORDER_LINE_NOT_FOUND":
+        return "That line isn't on this order. Reload the order and choose again.";
+      case "PAYMENTS_REFUND_QUANTITY_INVALID":
+        return this.message || "That many units can't come back on this line.";
+      case "PAYMENTS_REFUND_AMOUNT_INVALID":
+        return this.message || "Nothing is left to refund on this line, or the amount is zero.";
+      case "PAYMENTS_RETURN_WINDOW_CLOSED":
+        return "The return window has closed. Staff can still refund with nothing sent back.";
       case "PAYMENTS_GATEWAY_UNAVAILABLE":
         return "No payment provider adapter is wired on this deployment. Supply the provider's own refund id to record it manually.";
       case "PAYMENTS_NO_GATEWAY":

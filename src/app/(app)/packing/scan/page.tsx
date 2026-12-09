@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { ArrowLeft, ArrowRight, CheckCircle2, History, XCircle } from "lucide-react";
 import { useAdminOrder, useAssignByScan } from "@/lib/api/hooks";
+import { orderSummary, packingProgress } from "@/lib/order-lines";
 import { cn } from "@/lib/cn";
 import { usePageChrome } from "@/components/layout/app-shell";
 import { PageGuard } from "@/components/layout/page-guard";
@@ -68,9 +69,9 @@ function ScanFirstView() {
         setFeedback(success(s, label));
         push({
           at: new Date(),
-          scanned: s.unit?.skuCode ?? label,
+          scanned: scannedUnit(s, label)?.unit.skuCode ?? label,
           ok: true,
-          text: `${s.publicCode} — ${s.variantLabel ?? s.productName}`,
+          text: `${s.publicCode} — ${scannedLabel(s, label)}${progressNote(s)}`,
           orderId: s.orderId,
         });
       },
@@ -109,7 +110,7 @@ function ScanFirstView() {
         />
 
         {feedback?.kind === "success" ? (
-          <ResultCard state={feedback.state} onNext={() => {
+          <ResultCard state={feedback.state} scanned={feedback.scanned} onNext={() => {
             setFeedback(null);
             scanRef.current?.focus();
           }} />
@@ -161,8 +162,39 @@ function ScanFirstView() {
   );
 }
 
-function ResultCard({ state, onNext }: { state: OrderPackingState; onNext: () => void }) {
+/** " (2 of 3 scanned)" for an order with more than one unit. */
+function progressNote(s: OrderPackingState) {
+  const p = packingProgress(s);
+  return p.total > 1 ? ` (${p.assigned} of ${p.total} scanned)` : "";
+}
+
+/**
+ * The response is the whole order's packing state, so its top-level product
+ * is the order's FIRST line — not necessarily the item just scanned. The
+ * scanned item is the unit whose skuCode/tag matches what was scanned.
+ */
+function scannedUnit(state: OrderPackingState, scanned: string) {
+  for (const line of state.lines ?? []) {
+    for (const u of line.units) {
+      if (u.state === "ASSIGNED" && (u.unit.skuCode === scanned || u.unit.tagId === scanned)) return { line, unit: u.unit };
+    }
+  }
+  return null;
+}
+
+function scannedLabel(s: OrderPackingState, scanned: string) {
+  const hit = scannedUnit(s, scanned);
+  return hit ? hit.line.variantLabel ?? hit.line.productName : s.variantLabel ?? s.productName;
+}
+
+function ResultCard({ state, scanned, onNext }: { state: OrderPackingState; scanned: string; onNext: () => void }) {
   const order = useAdminOrder(state.orderId);
+  const progress = packingProgress(state);
+  const hit = scannedUnit(state, scanned);
+  const label = hit ? hit.line.variantLabel ?? hit.line.productName : state.variantLabel ?? state.productName;
+  const product = hit?.line.productName ?? state.productName;
+  const unit = hit?.unit ?? state.unit;
+  const more = orderSummary(state).moreLines;
   const ship = order.data?.addresses.find((a) => /SHIP/i.test(a.usage)) ?? order.data?.addresses[0];
   return (
     <div role="status" className="rounded-[14px] border-2 border-[var(--positive)] bg-[var(--positive-dim)] p-4">
@@ -170,15 +202,27 @@ function ResultCard({ state, onNext }: { state: OrderPackingState; onNext: () =>
       <p className="flex flex-wrap items-baseline gap-x-3 text-[30px] font-bold leading-tight text-[var(--text-1)]">
         → Order <Mono className="text-[26px]">{state.publicCode}</Mono>
       </p>
-      <p className="text-[20px] font-semibold text-[var(--text-1)]">{state.variantLabel ?? state.productName}</p>
+      <p className="text-[20px] font-semibold text-[var(--text-1)]">{label}</p>
       <p className="mt-0.5 text-[12.5px] text-[var(--text-2)]">
-        {state.productName}
-        {state.unit ? (
+        {product}
+        {unit ? (
           <>
-            {" · "}unit <span className="font-mono">{state.unit.skuCode}</span> #{state.unit.serialNumber}
+            {" · "}unit <span className="font-mono">{unit.skuCode}</span> #{unit.serialNumber}
           </>
         ) : null}
       </p>
+      {progress.total > 1 ? (
+        <p
+          className={cn(
+            "mt-2 inline-flex rounded-[6px] px-2 py-1 text-[12.5px] font-medium",
+            progress.complete ? "bg-[var(--positive-dim)] text-[var(--positive)]" : "bg-[var(--warning-dim)] text-[var(--warning)]"
+          )}
+        >
+          {progress.complete
+            ? `All ${progress.total} items of this order are scanned — ready to ship.`
+            : `${progress.assigned} of ${progress.total} scanned — ${progress.total - progress.assigned} more item${progress.total - progress.assigned === 1 ? "" : "s"} for this order${more ? " (other lines too)" : ""}.`}
+        </p>
+      ) : null}
       {ship ? (
         <p className="mt-2 text-[12.5px] text-[var(--text-2)]">
           <span className="text-[var(--text-3)]">Ship to </span>

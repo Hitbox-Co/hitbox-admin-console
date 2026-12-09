@@ -332,6 +332,21 @@ function main() {
   check("system admin gets Rewards", navFor("HITBOX_SYSTEM_ADMIN").includes("/rewards"), true);
   check("brand admin does NOT get Rewards (organization scope)", brandAdminNav.includes("/rewards"), false);
   check("artist does NOT get Rewards", artistNav.includes("/rewards"), false);
+  // Shipping setup: warehouses and rates are globalOnly order routes (shipping-rates.md §2).
+  check("system admin gets Shipping", navFor("HITBOX_SYSTEM_ADMIN").includes("/shipping"), true);
+  check("order manager gets Shipping", orderManagerNav.includes("/shipping"), true);
+  // order:read:global reads the setup; changing it needs order:manage:global.
+  check("finance admin gets Shipping (read-only)", financeNav.includes("/shipping"), true);
+  check("finance admin cannot change shipping", permsFor("HITBOX_FINANCE_ADMIN").can("order", "manage", "global"), false);
+  check("brand admin does NOT get Shipping (no global order grant)", brandAdminNav.includes("/shipping"), false);
+  check("artist does NOT get Shipping", artistNav.includes("/shipping"), false);
+  // Discounts: the same globalOnly order routes (discounts-design.md §8.4).
+  check("system admin gets Discounts", navFor("HITBOX_SYSTEM_ADMIN").includes("/discounts"), true);
+  check("order manager gets Discounts", orderManagerNav.includes("/discounts"), true);
+  check("finance admin gets Discounts (read-only)", financeNav.includes("/discounts"), true);
+  check("brand admin does NOT get Discounts", brandAdminNav.includes("/discounts"), false);
+  check("artist does NOT get Discounts", artistNav.includes("/discounts"), false);
+  check("discount detail inherits /discounts", permsFor("HITBOX_SYSTEM_ADMIN").canOpen("/discounts/abc"), true);
 
   console.log("\nMedia keys off a platform-wide read grant, which `manage` subsumes\n");
   const hrefs = (keys: string[]) =>

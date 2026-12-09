@@ -13,6 +13,7 @@ import {
   Loader2,
   Nfc,
   Printer,
+  RefreshCw,
   ScanLine,
   Search,
   Truck,
@@ -34,6 +35,15 @@ import {
   type PackerError,
 } from "@/lib/packing";
 import { COMPANY } from "@/lib/company";
+import {
+  allUnits,
+  packingLines,
+  packingProgress,
+  pickLabel,
+  progressLabel,
+  type PackingProgress,
+  type UnitRef,
+} from "@/lib/order-lines";
 import { ShipmentForm } from "@/components/orders/shipment-ui";
 import { usePermissions } from "@/components/layout/authz-provider";
 import { Badge, Button, Mono, Skeleton, Tooltip } from "@/components/ui/primitives";
@@ -43,28 +53,186 @@ import type { AdminOrderDetail, OrderAddress, OrderPackingState, UnitScan } from
 /* What to pick                                                        */
 /* ------------------------------------------------------------------ */
 
-/** The largest text on the packing screen: what to take off the shelf. */
-export function PickCard({ state, className }: { state: OrderPackingState; className?: string }) {
+/**
+ * The largest text on the packing screen: what to take off the shelf for the
+ * unit being scanned (the one the packer chose, else the first waiting).
+ */
+export function PickCard({
+  target,
+  progress,
+  replacing,
+  className,
+}: {
+  target: UnitRef | null;
+  progress: PackingProgress;
+  /** The target is an assigned unit being swapped. */
+  replacing?: boolean;
+  className?: string;
+}) {
+  if (!target) {
+    return (
+      <div className={cn("rounded-[14px] border-2 border-[var(--positive)] bg-[var(--positive-dim)] px-5 py-4", className)}>
+        <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-[var(--positive)]">All packed</p>
+        <p className="text-[28px] font-bold leading-tight text-[var(--text-1)]">
+          {progress.total === 1 ? "The item is scanned." : `All ${progress.total} items are scanned.`}
+        </p>
+      </div>
+    );
+  }
+  const { line } = target;
   return (
-    <div
-      className={cn(
-        "rounded-[14px] border-2 border-[var(--accent)] bg-[var(--accent-dim)] px-5 py-4",
-        className
-      )}
-    >
-      <p className="text-[12px] font-semibold uppercase tracking-[0.12em] text-[var(--accent-text)]">Pick</p>
+    <div className={cn("rounded-[14px] border-2 border-[var(--accent)] bg-[var(--accent-dim)] px-5 py-4", className)}>
+      <p className="flex flex-wrap items-center justify-between gap-2 text-[12px] font-semibold uppercase tracking-[0.12em] text-[var(--accent-text)]">
+        <span>{replacing ? "Replacement for" : "Pick"}</span>
+        {progress.total > 1 ? (
+          <span className="normal-case tracking-normal text-[var(--text-2)]">
+            Item {target.index} of {progress.total}
+          </span>
+        ) : null}
+      </p>
       <p className="text-[40px] font-bold leading-tight tracking-[-0.02em] text-[var(--text-1)] sm:text-[52px]">
-        {state.variantLabel ?? state.productName}
+        {pickLabel(line)}
       </p>
       <p className="mt-1 text-[13px] text-[var(--text-2)]">
-        {state.variantLabel ? `${state.productName} · ` : ""}
-        <span className="font-mono">{state.variantCode ?? state.productCode}</span>
+        {line.variantLabel ? `${line.productName} · ` : ""}
+        <span className="font-mono">{line.variantCode ?? line.productCode}</span>
       </p>
-      {state.unitState === "PROVISIONAL" ? (
-        <p className="mt-2 text-[12px] text-[var(--text-3)]">
-          Take <strong className="text-[var(--text-2)]">any</strong> item matching this label and scan it.
-        </p>
-      ) : null}
+      <p className="mt-2 text-[12px] text-[var(--text-3)]">
+        Take <strong className="text-[var(--text-2)]">any</strong> item matching this label and scan it.
+      </p>
+    </div>
+  );
+}
+
+/** "2 of 3 scanned" with a bar. */
+export function ProgressMeter({ progress, className }: { progress: PackingProgress; className?: string }) {
+  const pct = progress.total ? Math.round((progress.assigned / progress.total) * 100) : 0;
+  return (
+    <span className={cn("inline-flex items-center gap-2", className)}>
+      <span
+        className="h-1.5 w-16 overflow-hidden rounded-full bg-[var(--surface-3)]"
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={progress.total}
+        aria-valuenow={progress.assigned}
+        aria-label={progressLabel(progress)}
+      >
+        <span
+          className={cn("block h-full rounded-full", progress.complete ? "bg-[var(--positive)]" : "bg-[var(--accent)]")}
+          style={{ width: `${pct}%` }}
+        />
+      </span>
+      <span className="tnum text-[12px] text-[var(--text-2)]">{progressLabel(progress)}</span>
+    </span>
+  );
+}
+
+/**
+ * Every line and its units (order-unit-assignment-api.md §5). A waiting unit
+ * can be chosen as the scan's target; an assigned one can be replaced. On a
+ * backend from before lines there is one unit with no id, so neither is
+ * offered and scans go where the server puts them.
+ */
+export function UnitsBoard({
+  state,
+  targetId,
+  replaceId,
+  canScan,
+  onTarget,
+  onReplace,
+}: {
+  state: OrderPackingState;
+  /** The unit the next scan is aimed at (null = server picks). */
+  targetId: string | null;
+  replaceId: string | null;
+  canScan: boolean;
+  onTarget: (unitId: string | null) => void;
+  onReplace: (unitId: string) => void;
+}) {
+  const lines = packingLines(state);
+  if (!lines.length) return null;
+  const multiUnit = allUnits(state).length > 1;
+  return (
+    <div className="overflow-hidden rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-1)]">
+      {lines.map((line) => (
+        <div key={line.lineId || line.position} className="border-b border-[var(--hairline)] last:border-b-0">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 bg-[var(--surface-2)] px-3 py-2">
+            <p className="min-w-0 text-[13px] font-semibold text-[var(--text-1)]">
+              {pickLabel(line)}
+              {line.variantLabel ? (
+                <span className="ml-1.5 text-[12px] font-normal text-[var(--text-3)]">{line.productName}</span>
+              ) : null}
+            </p>
+            <span className="tnum text-[11.5px] text-[var(--text-3)]">
+              {line.units.filter((u) => u.state === "ASSIGNED").length} of {line.units.length} scanned
+            </span>
+          </div>
+          <ul className="divide-y divide-[var(--hairline)]">
+            {line.units.map((u, i) => {
+              const assigned = u.state === "ASSIGNED";
+              const isTarget = !!u.unitId && (u.unitId === targetId || u.unitId === replaceId);
+              return (
+                <li
+                  key={u.unitId || i}
+                  className={cn(
+                    "flex flex-wrap items-center justify-between gap-2 px-3 py-2",
+                    isTarget && "bg-[var(--accent-dim)]"
+                  )}
+                >
+                  <div className="flex min-w-0 items-center gap-2.5">
+                    {assigned ? (
+                      <CheckCircle2 className="h-4 w-4 shrink-0 text-[var(--positive)]" aria-label="Scanned" />
+                    ) : (
+                      <span className="h-4 w-4 shrink-0 rounded-full border-2 border-[var(--hairline-strong)]" aria-label="Waiting" />
+                    )}
+                    <div className="min-w-0">
+                      {assigned ? (
+                        <p className="text-[12.5px] text-[var(--text-1)]">
+                          <span className="font-mono">{u.unit.skuCode}</span>{" "}
+                          <span className="text-[var(--text-3)]">#{u.unit.serialNumber}</span>
+                        </p>
+                      ) : (
+                        <p className="text-[12.5px] text-[var(--text-2)]">
+                          {line.units.length > 1 ? `Unit ${i + 1} — ` : ""}waiting for a scan
+                        </p>
+                      )}
+                      {assigned ? (
+                        <p className="text-[10.5px] text-[var(--text-3)]">
+                          {u.unit.tagId ? <>Tag <Mono className="text-[10px]">{u.unit.tagId}</Mono> · </> : null}
+                          scanned {formatDateTime(u.assignedAt)}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {u.unitId === replaceId ? (
+                      <Badge tone="warning">Replacing — scan the new item</Badge>
+                    ) : isTarget ? (
+                      <Badge tone="accent">Next scan goes here</Badge>
+                    ) : null}
+                    {canScan && u.unitId && !assigned && multiUnit && u.unitId !== targetId ? (
+                      <Button variant="ghost" size="sm" onClick={() => onTarget(u.unitId)}>
+                        Scan this one
+                      </Button>
+                    ) : null}
+                    {canScan && u.unitId && !assigned && u.unitId === targetId ? (
+                      <Button variant="ghost" size="sm" onClick={() => onTarget(null)}>
+                        Any unit
+                      </Button>
+                    ) : null}
+                    {canScan && assigned && u.unitId !== replaceId ? (
+                      <Button variant="ghost" size="sm" onClick={() => onReplace(u.unitId)}>
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Replace
+                      </Button>
+                    ) : null}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ))}
     </div>
   );
 }
@@ -388,24 +556,6 @@ function WrongItem({ raw, expectedLabel }: { raw: unknown; expectedLabel?: strin
   );
 }
 
-export function PackedCard({ state, children }: { state: OrderPackingState; children?: React.ReactNode }) {
-  if (state.unitState !== "ASSIGNED" || !state.unit) return null;
-  return (
-    <div className="rounded-[12px] border-2 border-[var(--positive)] bg-[var(--positive-dim)] px-4 py-3">
-      <p className="flex items-center gap-2 text-[17px] font-semibold text-[var(--positive)]">
-        <CheckCircle2 className="h-5 w-5" />
-        Packed: <span className="font-mono">{state.unit.skuCode}</span>
-        <span className="text-[var(--text-2)]">(#{state.unit.serialNumber})</span>
-      </p>
-      <p className="mt-0.5 text-[12px] text-[var(--text-3)]">
-        {state.unit.tagId ? <>Tag <Mono className="text-[10.5px]">{state.unit.tagId}</Mono> · </> : null}
-        Scanned {formatDateTime(state.unitAssignedAt)}
-      </p>
-      {children ? <div className="mt-3 flex flex-wrap items-center gap-2">{children}</div> : null}
-    </div>
-  );
-}
-
 /* ------------------------------------------------------------------ */
 /* Ship                                                                */
 /* ------------------------------------------------------------------ */
@@ -444,7 +594,7 @@ export function ShipAction({
 
   if (!open) {
     return (
-      <Tooltip content={readyToShip ? null : "Scan the item before shipping."}>
+      <Tooltip content={readyToShip ? null : "Scan every item before shipping."}>
         <span>
           <Button
             variant="primary"
@@ -536,27 +686,44 @@ export function ConfirmDialog({
  */
 export function AvailableUnits({
   state,
+  target,
   onPick,
   busy,
 }: {
   state: OrderPackingState;
+  /** The unit being filled; its line decides what fits. Null: the first waiting. */
+  target: UnitRef | null;
   onPick: (skuCode: string) => void;
   busy: boolean;
 }) {
   const [search, setSearch] = React.useState("");
   const [page, setPage] = React.useState(1);
   const limit = 8;
+  const unitId = target?.unit.unitId || undefined;
+  const label = target ? pickLabel(target.line) : state.variantLabel;
+
+  // A new target is a new list.
+  const [prevUnit, setPrevUnit] = React.useState(unitId);
+  if (prevUnit !== unitId) {
+    setPrevUnit(unitId);
+    setPage(1);
+  }
 
   const list = useOrderUnitCandidates(state.orderId, {
     page,
     limit,
+    ...(unitId ? { unitId } : {}),
     ...(search.trim() ? { search: search.trim() } : {}),
   });
 
   const rows = list.data?.items ?? [];
   const total = list.data?.total ?? 0;
   const totalPages = Math.max(1, Math.ceil(total / limit));
-  const assignedId = state.unitState === "ASSIGNED" ? state.unit?.skuId : null;
+  const inParcel = new Set(
+    allUnits(state)
+      .filter((u) => u.unit.state === "ASSIGNED")
+      .map((u) => u.unit.unit.skuId)
+  );
 
   return (
     <div className="overflow-hidden rounded-[10px] border border-[var(--hairline)]">
@@ -565,7 +732,7 @@ export function AvailableUnits({
           Available units
           {list.data ? (
             <span className="ml-1.5 font-normal text-[var(--text-3)]">
-              {formatNumber(total)} can go in this parcel{state.variantLabel ? ` · ${state.variantLabel}` : ""}
+              {formatNumber(total)} can go in this parcel{label ? ` · ${label}` : ""}
             </span>
           ) : null}
         </p>
@@ -601,7 +768,7 @@ export function AvailableUnits({
       ) : (
         <ul className={cn("divide-y divide-[var(--hairline)]", list.isFetching && "opacity-60")}>
           {rows.map((u) => {
-            const isAssigned = u.skuId === assignedId;
+            const isAssigned = inParcel.has(u.skuId);
             return (
               <li
                 key={u.skuId}
@@ -681,9 +848,11 @@ export function PackingSlipButton({
   order?: AdminOrderDetail | null;
   size?: "sm" | "md";
 }) {
-  const fetched = useAdminOrder(given ? undefined : state.orderId);
+  const progress = packingProgress(state);
+  const fetched = useAdminOrder(given || !progress.complete ? undefined : state.orderId);
   const order = given ?? fetched.data ?? null;
-  if (state.unitState !== "ASSIGNED") return null;
+  // The slip lists what is IN the parcel, so it waits for the last scan.
+  if (!progress.complete) return null;
   const loading = !given && fetched.isLoading;
   return (
     <Button
@@ -719,7 +888,12 @@ function addressHtml(a: OrderAddress | undefined, extra: (string | null | undefi
  * deliberately absent, as on any slip that travels inside the parcel.
  */
 export function printPackingSlip(state: OrderPackingState, order?: AdminOrderDetail | null) {
-  if (state.unitState !== "ASSIGNED" || !state.unit) return;
+  const units = allUnits(state).filter((u) => u.unit.state === "ASSIGNED");
+  if (!packingProgress(state).complete || units.length === 0) return;
+  const packedAt = units.reduce<string | null>(
+    (latest, u) => (u.unit.assignedAt && (!latest || u.unit.assignedAt > latest) ? u.unit.assignedAt : latest),
+    state.unitAssignedAt
+  );
 
   const shipping = order?.addresses.find((a) => a.usage === "SHIPPING");
   const billing = order?.addresses.find((a) => a.usage === "BILLING");
@@ -752,7 +926,8 @@ export function printPackingSlip(state: OrderPackingState, order?: AdminOrderDet
 
   const meta: [string, string][] = [
     ["Order date", formatDateTime(state.placedAt)],
-    ["Packed on", formatDateTime(state.unitAssignedAt)],
+    ["Packed on", formatDateTime(packedAt)],
+    ...(units.length > 1 ? ([["Items", String(units.length)]] as [string, string][]) : []),
     ["Printed on", formatDateTime(new Date().toISOString())],
     ...(order?.market ? ([["Market", `${order.market.name} (${order.market.code})`]] as [string, string][]) : []),
     ...(order?.shipment
@@ -762,7 +937,22 @@ export function printPackingSlip(state: OrderPackingState, order?: AdminOrderDet
         : []),
   ];
 
-  const qtyOrdered = order?.quantity ?? 1;
+  const rows = units
+    .map(
+      (u, i) => `<tr>
+      <td>${i + 1}</td>
+      <td>
+        <div class="pick">${esc(pickLabel(u.line))}</div>
+        <div>${esc(u.line.productName)}</div>
+        <div class="muted small mono">${esc(u.line.variantCode ?? u.line.productCode)}</div>
+      </td>
+      <td class="mono">${esc(u.unit.unit.skuCode)}</td>
+      <td>#${u.unit.unit.serialNumber}</td>
+      <td class="mono">${esc(u.unit.unit.tagId ?? "—")}</td>
+      <td class="num">1</td>
+    </tr>`
+    )
+    .join("");
 
   const html = `<!doctype html><html><head><meta charset="utf-8">
 <title>Packing slip — ${esc(state.publicCode)}</title>
@@ -835,25 +1025,13 @@ export function printPackingSlip(state: OrderPackingState, order?: AdminOrderDet
     <thead><tr>
       <th style="width:28px">#</th><th>Item</th><th>Unit code</th><th>Serial</th><th>NFC tag</th><th class="num">Qty</th>
     </tr></thead>
-    <tbody><tr>
-      <td>1</td>
-      <td>
-        <div class="pick">${esc(state.variantLabel ?? state.productName)}</div>
-        <div>${esc(state.productName)}</div>
-        <div class="muted small mono">${esc(state.variantCode ?? state.productCode)}</div>
-      </td>
-      <td class="mono">${esc(state.unit.skuCode)}</td>
-      <td>#${state.unit.serialNumber}</td>
-      <td class="mono">${esc(state.unit.tagId ?? "—")}</td>
-      <td class="num">1</td>
-    </tr></tbody>
+    <tbody>${rows}</tbody>
+    ${units.length > 1 ? `<tfoot><tr><td></td><td colspan="4"><strong>Total items</strong></td><td class="num"><strong>${units.length}</strong></td></tr></tfoot>` : ""}
   </table>
-  ${qtyOrdered > 1 ? `<p class="muted small">This order is for ${qtyOrdered} units; this slip covers the unit scanned above.</p>` : ""}
 
   <div class="note">
-    <strong>Authenticity.</strong> This item carries a unique NFC tag
-    (<span class="mono">${esc(state.unit.tagId ?? "—")}</span>). The buyer claims ownership by tapping it
-    with their phone. Do not swap the item after this slip is printed.
+    <strong>Authenticity.</strong> ${units.length > 1 ? "Each item carries its own unique NFC tag (listed above)." : `This item carries a unique NFC tag (<span class="mono">${esc(units[0].unit.unit.tagId ?? "—")}</span>).`}
+    The buyer claims ownership by tapping it with their phone. Do not swap ${units.length > 1 ? "items" : "the item"} after this slip is printed.
   </div>
   ${c.returnsNote ? `<div class="note" style="border-left-color:#9ca3af"><strong>Returns.</strong> ${esc(c.returnsNote)}</div>` : ""}
 
