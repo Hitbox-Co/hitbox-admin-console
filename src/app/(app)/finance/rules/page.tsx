@@ -210,7 +210,7 @@ export default function RoyaltyRulesPage() {
                   <EmptyState
                     icon={Scale}
                     title="No royalty rules in scope"
-                    description="Without a rule covering a drop at the moment of a claim, no royalty accrues at all — the accrual is refused with FINANCE_NO_RULE."
+                    description="Without a rule covering a drop at the moment of a sale, no royalty accrues at all — the accrual is refused with FINANCE_NO_RULE."
                     action={
                       canManage ? (
                         <Button

@@ -528,14 +528,17 @@ function FinancePanel({ data }: { data: NonNullable<ReturnType<typeof useDashboa
   }
 
   const f = data.finance;
+  // An artist login (the only response carrying `returns`) never sees money
+  // taken back, and its `royalties` counts sale royalties only.
+  const artistView = "returns" in data;
   const lines: [string, typeof f.grossRevenue, string][] = [
     ["Gross revenue", f.grossRevenue, "Order value"],
     ["Collected", f.collectedRevenue, "Succeeded payments"],
-    ["Refunded", f.refundedAmount, "Processed refunds"],
-    ["Net revenue", f.netRevenue, "Collected less refunded"],
+    ...(artistView ? [] : [["Refunded", f.refundedAmount, "Processed refunds"] as [string, typeof f.grossRevenue, string]]),
+    ["Net revenue", f.netRevenue, artistView ? "" : "Collected less refunded"],
     ["Cost of goods", f.costOfGoods, ""],
     ["Gateway fees", f.gatewayFees, ""],
-    ["Royalties", f.royalties, ""],
+    ["Royalties", f.royalties, artistView ? "Earned on sales" : ""],
   ];
 
   return (
@@ -692,6 +695,16 @@ function ProductsPanel({ data }: { data: NonNullable<ReturnType<typeof useDashbo
             {label} <span className="tnum ml-0.5 opacity-70">{formatNumber(count)}</span>
           </Badge>
         ))}
+        {/* Artist login only: a count of sold units that came back, never money. */}
+        {data.returns ? (
+          <Tooltip content="Sold units of yours that buyers returned.">
+            <span>
+              <Badge tone="neutral" outline>
+                Returns <span className="tnum ml-0.5 opacity-70">{formatNumber(data.returns.count)}</span>
+              </Badge>
+            </span>
+          </Tooltip>
+        ) : null}
       </div>
 
       <div className="px-4 py-3">
@@ -725,7 +738,8 @@ function ProductsPanel({ data }: { data: NonNullable<ReturnType<typeof useDashbo
                       {formatNumber(row.sold)}
                     </td>
                     <td className="tnum py-2 text-right text-[var(--text-3)]">
-                      {formatNumber(row.reserved + row.committed)}
+                      {/* `committed` is absent for an artist login: reserved alone. */}
+                      {formatNumber(row.reserved + (row.committed ?? 0))}
                     </td>
                     <td
                       className={`tnum py-2 text-right font-medium ${
@@ -826,7 +840,9 @@ function ContentAndArtists({ data }: { data: NonNullable<ReturnType<typeof useDa
             <div className="grid grid-cols-2 gap-y-2">
               <Figure label="Active" value={formatNumber(data.content.activeBundles)} />
               <Figure label="Total" value={formatNumber(data.content.totalBundles)} />
-              <Figure label="Unlocks" value={formatCompact(data.content.unlocksThisPeriod)} />
+              {data.content.unlocksThisPeriod !== undefined ? (
+                <Figure label="Unlocks" value={formatCompact(data.content.unlocksThisPeriod)} />
+              ) : null}
               <Figure label="Avg. access" value={data.content.avgAccessCount.toFixed(1)} />
             </div>
           </div>
@@ -942,8 +958,11 @@ const SECTION_LABELS: Record<string, { label: string; requires: string }> = {
  * not see revenue" — the exact confusion the omit-the-key design creates.
  */
 function HiddenSections({ data }: { data: NonNullable<ReturnType<typeof useDashboard>["data"]> }) {
+  // `returns` is sent to an artist login only, and an artist never sees
+  // provenance (claim status) — so it is not listed as "withheld" either.
+  const artistView = "returns" in data;
   const missing = Object.entries(SECTION_LABELS).filter(
-    ([key]) => !(key in data)
+    ([key]) => !(key in data) && !(artistView && key === "provenance")
   );
 
   if (missing.length === 0) return null;

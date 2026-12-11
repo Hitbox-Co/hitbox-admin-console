@@ -275,7 +275,10 @@ function RewardView({
                 <p className="mt-1 max-w-[70ch] whitespace-pre-line text-[12.5px] text-[var(--text-2)]">{r.description}</p>
               ) : null}
               <div className="mt-3 flex flex-wrap gap-2">
-                <Stat icon={Users} text={`${formatNumber(r.unlockedCount)} fan${r.unlockedCount === 1 ? "" : "s"} unlocked`} />
+                {/* unlockedCount is omitted for an artist — no count, not zero. */}
+                {r.unlockedCount !== undefined ? (
+                  <Stat icon={Users} text={`${formatNumber(r.unlockedCount)} fan${r.unlockedCount === 1 ? "" : "s"} unlocked`} />
+                ) : null}
                 <Stat
                   icon={Lock}
                   text={
@@ -440,7 +443,7 @@ function RewardForm({
           toast.success(
             reward
               ? "Reward saved"
-              : r.unlockedCount > 0
+              : r.unlockedCount !== undefined && r.unlockedCount > 0
                 ? `Reward created — ${r.unlockedCount} fan${r.unlockedCount === 1 ? "" : "s"} unlocked it already`
                 : "Reward created — now add its files"
           );

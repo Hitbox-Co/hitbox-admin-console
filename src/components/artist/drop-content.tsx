@@ -280,10 +280,13 @@ function TierCard({ tier: t, drop, limits }: { tier: DropContentTier; drop: Drop
                 <p className="mt-1 max-w-[70ch] whitespace-pre-line text-[12.5px] text-[var(--text-2)]">{t.description}</p>
               ) : null}
               <div className="mt-3 flex flex-wrap gap-2">
-                <Stat
-                  icon={Users}
-                  text={`${formatNumber(t.holders)} owner${t.holders === 1 ? "" : "s"} can open this`}
-                />
+                {/* holders is omitted when the caller may not see who owns what. */}
+                {t.holders !== undefined ? (
+                  <Stat
+                    icon={Users}
+                    text={`${formatNumber(t.holders)} owner${t.holders === 1 ? "" : "s"} can open this`}
+                  />
+                ) : null}
                 <Stat icon={Eye} text={`Opened by ${formatNumber(t.openedBy)}`} />
                 {contents ? <Stat icon={Sparkles} text={contents} /> : <Stat icon={Sparkles} text="No files yet" warn />}
               </div>
@@ -526,10 +529,13 @@ function TierForm({
           {claimed.length > 0 ? (
             <ul className="rounded-[8px] border border-[rgba(204,92,92,0.25)] bg-[var(--danger-dim)] px-3 py-2 text-[12px] text-[var(--danger)]">
               {claimed.map((u) => (
-                <li key={u.skuId}>
-                  Unit {serialLabel(u.serialNumber, drop.totalSupply)} is{" "}
-                  {u.claimedStatus === "CLAIMED" ? "claimed" : u.owned ? "owned" : u.claimedStatus.toLowerCase()} —
-                  it can&rsquo;t be {tier?.serialNumbers.includes(u.serialNumber) ? "taken off" : "added"}. Nothing
+                <li key={u.skuId ?? u.serialNumber}>
+                  Unit {serialLabel(u.serialNumber, drop.totalSupply)}
+                  {/* Why is only named when the server sent it; an artist gets the serial alone. */}
+                  {u.claimedStatus !== undefined
+                    ? ` is ${u.claimedStatus === "CLAIMED" ? "claimed" : u.owned ? "owned" : u.claimedStatus.toLowerCase()} — it`
+                    : ""}{" "}
+                  can&rsquo;t be {tier?.serialNumbers.includes(u.serialNumber) ? "taken off" : "added"}. Nothing
                   was saved.
                 </li>
               ))}
@@ -551,7 +557,7 @@ function TierForm({
 
           <p className="flex items-start gap-1.5 text-[11.5px] leading-relaxed text-[var(--text-3)]">
             <Lock className="mt-[2px] h-3 w-3 shrink-0" aria-hidden />
-            Units already claimed or owned can&rsquo;t be added or removed — an owner never gains or loses
+            Units that already have a buyer can&rsquo;t be added or removed — an owner never gains or loses
             exclusive content after buying. They can stay listed. Units not minted yet can always change.
           </p>
         </div>

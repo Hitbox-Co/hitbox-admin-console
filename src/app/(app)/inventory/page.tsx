@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/filters";
 import { EmptyState, ErrorState, TableSkeleton } from "@/components/ui/states";
 import { BatchEditDrawer } from "@/components/inventory/batch-edit-drawer";
+import { rowsHaveField, showClaimUi } from "@/lib/claim-visibility";
 import type { SkuUnit } from "@/lib/types";
 
 /**
@@ -90,6 +91,9 @@ function InventoryView() {
 
   const rows = (query.data?.data ?? []) as SkuUnit[];
   const meta = query.data?.meta;
+  // Claim status is omitted for an artist and its filter is a 400
+  // SKUS_FILTER_NOT_ALLOWED: rows decide, the permission shape before them.
+  const showClaim = showClaimUi(perms, rowsHaveField(rows, "claimedStatus"));
 
   const allOnPage = rows.map((r) => r.skuId);
   const allSelected = allOnPage.length > 0 && allOnPage.every((id) => selected.has(id));
@@ -149,15 +153,22 @@ function InventoryView() {
         </div>
       ),
     },
-    {
-      key: "claimed",
-      header: "Claimed",
-      cell: (r) => (
-        <Badge tone={toneForStatus(r.claimedStatus)} dot>
-          {humanize(r.claimedStatus)}
-        </Badge>
-      ),
-    },
+    ...(showClaim
+      ? [
+          {
+            key: "claimed",
+            header: "Claimed",
+            cell: (r: SkuUnit) =>
+              r.claimedStatus ? (
+                <Badge tone={toneForStatus(r.claimedStatus)} dot>
+                  {humanize(r.claimedStatus)}
+                </Badge>
+              ) : (
+                <span className="text-[12px] text-[var(--text-3)]">—</span>
+              ),
+          } satisfies Column<SkuUnit>,
+        ]
+      : []),
     {
       key: "tag",
       header: "Tag",
@@ -262,12 +273,14 @@ function InventoryView() {
             placeholder="Serial or code fragment"
             className="w-56"
           />
-          <FilterSelect
-            label="Claimed"
-            value={list.filters.claimedStatus}
-            onChange={(v) => list.setFilter("claimedStatus", v)}
-            options={["UNCLAIMED", "CLAIMED", "IN_TRANSFER", "FLAGGED"]}
-          />
+          {showClaim ? (
+            <FilterSelect
+              label="Claimed"
+              value={list.filters.claimedStatus}
+              onChange={(v) => list.setFilter("claimedStatus", v)}
+              options={["UNCLAIMED", "CLAIMED", "IN_TRANSFER", "FLAGGED"]}
+            />
+          ) : null}
           <FilterSelect
             label="Tag"
             value={list.filters.tagLifecycleState}
@@ -364,6 +377,7 @@ function InventoryView() {
       {editing ? (
         <BatchEditDrawer
           skuIds={[...selected]}
+          rowsShowClaim={rowsHaveField(rows, "claimedStatus")}
           onClose={() => setEditing(false)}
           onApplied={() => {
             setSelected(new Set());

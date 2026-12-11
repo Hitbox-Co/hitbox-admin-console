@@ -17,6 +17,7 @@ import { mintGate } from "@/lib/mint-gate";
 import { formatDate, formatDateTime, formatNumber, humanize } from "@/lib/format";
 import { PageActions, usePageChrome } from "@/components/layout/app-shell";
 import { usePermissions } from "@/components/layout/authz-provider";
+import { rowsHaveField, showClaimUi } from "@/lib/claim-visibility";
 import {
   Badge,
   Button,
@@ -134,15 +135,18 @@ export function ProductDetailView({ productId }: { productId: string }) {
               : "No declared cap"
           }
         />
-        <StatCard
-          label="Claimed"
-          value={formatNumber(product.performance.claimed)}
-          hint={
-            product.performance.skuTotal > 0
-              ? `${((product.performance.claimed / product.performance.skuTotal) * 100).toFixed(1)}% of minted`
-              : "Nothing minted yet"
-          }
-        />
+        {/* Claim counts are omitted for an artist — hide the card, never derive it. */}
+        {product.performance.claimed !== undefined ? (
+          <StatCard
+            label="Claimed"
+            value={formatNumber(product.performance.claimed)}
+            hint={
+              product.performance.skuTotal > 0
+                ? `${((product.performance.claimed / product.performance.skuTotal) * 100).toFixed(1)}% of minted`
+                : "Nothing minted yet"
+            }
+          />
+        ) : null}
         <StatCard
           label="Orders"
           value={formatNumber(product.performance.orders)}
@@ -346,7 +350,8 @@ function DetailsPanel({ product }: { product: AdminProductDetail }) {
 function ActivityPanel({ product }: { product: AdminProductDetail }) {
   const p = product.performance;
   const items: [string, number, string?][] = [
-    ["Unclaimed", p.unclaimed],
+    // Omitted for an artist — the tile goes with it.
+    ...(p.unclaimed !== undefined ? [["Unclaimed", p.unclaimed] as [string, number]] : []),
     ["Held", p.reservedHeld, "Temporary holds while payment settles."],
     ["Committed", p.reservedCommitted],
     ["Resale live", p.resaleActive],
@@ -440,6 +445,46 @@ function FlatUnits({
   onPage: (n: number) => void;
   onLimit: (n: number) => void;
 }) {
+  const perms = usePermissions();
+  // Claim status is omitted for an artist (and ?claimedStatus= is a 400
+  // PRODUCTS_FILTER_NOT_ALLOWED). Rows decide when there are any; otherwise
+  // the detail's own performance.claimed does.
+  const showClaim = showClaimUi(
+    perms,
+    rowsHaveField(product.skuUnits.items, "claimedStatus") ??
+      product.performance.claimed !== undefined
+  );
+  const claimColumns: Column<ProductSkuUnit>[] = showClaim
+    ? [
+        {
+          key: "claimed",
+          header: "Claimed",
+          cell: (u) =>
+            u.claimedStatus ? (
+              <Badge tone={toneForStatus(u.claimedStatus)} dot>
+                {humanize(u.claimedStatus)}
+              </Badge>
+            ) : (
+              <span className="text-[12px] text-text-3">—</span>
+            ),
+        },
+        {
+          key: "owner",
+          header: "Owner",
+          cell: (u) =>
+            u.ownerEmail ? (
+              <div className="min-w-0">
+                <p className="truncate text-[12px] text-text-1">{u.ownerEmail}</p>
+                {u.ownerHandle ? (
+                  <p className="truncate text-[10.5px] text-text-3">@{u.ownerHandle}</p>
+                ) : null}
+              </div>
+            ) : (
+              <span className="text-[12px] text-text-3">Unowned</span>
+            ),
+        },
+      ]
+    : [];
   const columns: Column<ProductSkuUnit>[] = [
     {
       key: "unit",
@@ -453,30 +498,7 @@ function FlatUnits({
         </div>
       ),
     },
-    {
-      key: "claimed",
-      header: "Claimed",
-      cell: (u) => (
-        <Badge tone={toneForStatus(u.claimedStatus)} dot>
-          {humanize(u.claimedStatus)}
-        </Badge>
-      ),
-    },
-    {
-      key: "owner",
-      header: "Owner",
-      cell: (u) =>
-        u.ownerEmail ? (
-          <div className="min-w-0">
-            <p className="truncate text-[12px] text-text-1">{u.ownerEmail}</p>
-            {u.ownerHandle ? (
-              <p className="truncate text-[10.5px] text-text-3">@{u.ownerHandle}</p>
-            ) : null}
-          </div>
-        ) : (
-          <span className="text-[12px] text-text-3">Unowned</span>
-        ),
-    },
+    ...claimColumns,
     {
       key: "state",
       header: "State",
@@ -512,13 +534,15 @@ function FlatUnits({
         <p className="text-[11px] font-medium uppercase tracking-wide text-text-3">
           Serialized units
         </p>
-        <FilterSelect
-          label="Claimed"
-          value={claimedStatus}
-          onChange={onClaimedStatus}
-          options={CLAIMED_STATUSES}
-          allLabel="Any"
-        />
+        {showClaim ? (
+          <FilterSelect
+            label="Claimed"
+            value={claimedStatus}
+            onChange={onClaimedStatus}
+            options={CLAIMED_STATUSES}
+            allLabel="Any"
+          />
+        ) : null}
       </div>
       <DataTable
         columns={columns}

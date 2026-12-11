@@ -255,8 +255,10 @@ export interface InventoryRow {
   name: string;
   totalSupply: number;
   reserved: number;
-  committed: number;
-  claimed: number;
+  /** Absent (not null) for an artist login: artists never see claim status. */
+  committed?: number;
+  /** Absent (not null) for an artist login: artists never see claim status. */
+  claimed?: number;
   sold: number;
   available: number;
 }
@@ -281,7 +283,8 @@ export interface ContentSection {
   totalBundles: number;
   activeBundles: number;
   newBundles: number;
-  unlocksThisPeriod: number;
+  /** Absent for an artist login. */
+  unlocksThisPeriod?: number;
   avgAccessCount: number;
 }
 
@@ -386,6 +389,8 @@ export interface DashboardResponse {
   organizations?: OrganizationsSection;
   operations?: OperationsSection;
   provenance?: ProvenanceSection;
+  /** Artist login only: how many of their sold units came back. A count, never money. */
+  returns?: { count: number };
   paymentGatewayConfig?: PaymentGatewayConfig[];
   activity?: ActivityEvent[];
 }
@@ -1166,8 +1171,10 @@ export interface OrderStatusInput {
 
 export interface ProductPerformance {
   skuTotal: number;
-  claimed: number;
-  unclaimed: number;
+  /** Absent (not null) for an artist login: artists never see claim status. */
+  claimed?: number;
+  /** Absent (not null) for an artist login: artists never see claim status. */
+  unclaimed?: number;
   reservedHeld: number;
   reservedCommitted: number;
   orders: number;
@@ -1183,18 +1190,22 @@ export interface ProductSkuUnit {
   skuCode: string;
   serialNumber: number;
   variantId: string | null;
-  claimedStatus: string;
-  ownerId: string | null;
+  /**
+   * claimedStatus, the owner fields, tagLifecycleState and lastTapCounter are
+   * absent (not null) for an artist login: artists never see claim status.
+   */
+  claimedStatus?: string;
+  ownerId?: string | null;
   /** Resolved server-side: a disputed unit is useless without a person. */
-  ownerEmail: string | null;
-  ownerHandle: string | null;
+  ownerEmail?: string | null;
+  ownerHandle?: string | null;
   tagId: string | null;
-  tagLifecycleState: string | null;
+  tagLifecycleState?: string | null;
   vendorId: string | null;
   resaleBlocked: boolean;
   resaleBlockedReason: string | null;
   tamperStatus: string | null;
-  lastTapCounter: number | null;
+  lastTapCounter?: number | null;
   isActive: boolean;
   createdAt: string;
 }
@@ -1809,7 +1820,8 @@ export interface SkuUnit {
   skuId: string;
   skuCode: string;
   serialNumber: number;
-  claimedStatus: ClaimedStatus;
+  /** Absent (not null) for an artist login: artists never see claim status. */
+  claimedStatus?: ClaimedStatus;
   variantId: string | null;
   isActive: boolean;
   archivedAt: string | null;
@@ -1865,7 +1877,8 @@ export interface MetaPaginated<T> {
 export interface SkuSummary {
   productId: string;
   total: number;
-  byClaimedStatus: Record<string, number>;
+  /** Absent (not null) for an artist login: artists never see claim status. */
+  byClaimedStatus?: Record<string, number>;
   byTagLifecycleState?: Record<string, number>;
   tagged?: number;
   untagged?: number;
@@ -2373,7 +2386,11 @@ export interface CloseRuleInput {
 
 /* ---- Royalty ledger ----------------------------------------------- */
 
-export type RoyaltyEntryStatus = "ACCRUED" | "PENDING_PAYOUT" | "PAID" | "REVERSED";
+/**
+ * RETURNED is what an artist login sees for a sale cancelled by a return
+ * (staff see REVERSED). The list filter only accepts REVERSED for both.
+ */
+export type RoyaltyEntryStatus = "ACCRUED" | "PENDING_PAYOUT" | "PAID" | "REVERSED" | "RETURNED";
 
 export type RoyaltyEntryType = "ORIGINAL" | "ADJUSTMENT";
 
@@ -2395,8 +2412,10 @@ export interface RoyaltyEntry {
   id: string;
   orderId: string;
   ruleId: string;
-  skuId: string | null;
-  claimId: string | null;
+  /** Staff only: absent (not null) for an artist login. */
+  skuId?: string | null;
+  /** Staff only: absent (not null) for an artist login. */
+  claimId?: string | null;
   payee: RoyaltyPayee;
   /**
    * The arithmetic that produced `amount`, carried on the row itself.
@@ -2419,12 +2438,16 @@ export interface RoyaltyEntry {
   status: RoyaltyEntryStatus | string;
   adjustsEntryId: string | null;
   payoutId: string | null;
+  /** When the sale happened: the royalty is earned then, claimed or not. */
+  saleAt?: string | null;
+  /** When the sale's 30-day return window closes and it becomes payable. */
+  payableFrom?: string | null;
   accruedAt: string;
   paidAt: string | null;
   createdAt: string;
 }
 
-/** The detail view adds every adjustment posted against the entry. */
+/** The detail view adds every adjustment posted against the entry (always [] for an artist login). */
 export interface RoyaltyEntryDetail extends RoyaltyEntry {
   adjustments: Adjustment[];
 }
@@ -2444,10 +2467,13 @@ export interface RoyaltyBalance {
   accrued: string;
   pendingPayout: string;
   paid: string;
-  reversed: string;
-  /** accrued + pendingPayout — owed but not yet in the bank. */
+  /** Staff only: absent for an artist login. */
+  reversed?: string;
+  /** accrued + pendingPayout — owed but not yet in the bank. Never below 0 for an artist. */
   outstanding: string;
   entryCount: number;
+  /** Artist login only: how many of their sold units came back. A count, never money. */
+  returns?: number;
   threshold: string;
   thresholdMet: boolean;
 }
@@ -2462,6 +2488,10 @@ export interface Payout {
   entryCount: number;
   thresholdApplied: string | null;
   status: PayoutStatus | string;
+  /** The quarter this batch pays ("2026-Q3"); null on batches from before quarterly payouts. */
+  periodLabel?: string | null;
+  periodStart?: string | null;
+  periodEnd?: string | null;
   scheduledAt: string;
   approvedById: string | null;
   approvedAt: string | null;
@@ -2471,6 +2501,8 @@ export interface Payout {
 }
 
 export interface SchedulePayoutsInput {
+  /** "YYYY-Qn", calendar quarters (UTC). Omitted: the last quarter that has ended. */
+  quarter?: string;
   artistId?: string;
   organizationId?: string;
   currency?: FinanceCurrency;
@@ -2485,6 +2517,7 @@ export interface SchedulePayoutsInput {
  * a dry run worth reading.
  */
 export interface SchedulePayoutsResult {
+  period?: { label: string; start: string; end: string };
   scheduled: Payout[];
   skipped: { payeeId: string; reason: string }[];
 }
@@ -4208,8 +4241,8 @@ export interface CollectionReward {
   archivedAt: string | null;
   items: CollectionRewardItem[];
   itemCounts: Record<RewardItemKind, number>;
-  /** Buyers who have it unlocked right now. */
-  unlockedCount: number;
+  /** Buyers who have it unlocked right now. Absent for an artist login. */
+  unlockedCount?: number;
   /** Released drops a buyer must collect. */
   requiredDrops: number;
   /** Set while a HitBox switch-off or removal stands. */
@@ -4347,8 +4380,8 @@ export interface DropContentTier {
   serialNumbers: number[];
   items: CollectionRewardItem[];
   itemCounts: Record<RewardItemKind, number>;
-  /** Buyers who own a unit that opens it right now. */
-  holders: number;
+  /** Buyers who own a unit that opens it right now. Absent for an artist login. */
+  holders?: number;
   /** Buyers who have opened it at least once. */
   openedBy: number;
   moderation?: RewardModeration;
@@ -4380,10 +4413,11 @@ export type UpdateDropContentTierInput = Partial<
 
 /** `details.units[]` of 409 DROP_CONTENT_UNIT_CLAIMED — nothing was saved. */
 export interface DropContentClaimedUnit {
-  skuId: string;
+  /** An artist login gets `{ serialNumber }` only; show the server's message as is. */
+  skuId?: string;
   serialNumber: number;
-  claimedStatus: string;
-  owned: boolean;
+  claimedStatus?: string;
+  owned?: boolean;
 }
 
 /** GET /admin/rewards/drops/:dropId/content. */

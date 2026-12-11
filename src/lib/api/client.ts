@@ -222,7 +222,14 @@ export class ApiError extends Error {
       case "SKUS_FILTER_FORBIDDEN":
         return "You may not filter by those columns — filtering one is a read of it.";
       case "SKUS_UPDATE_FORBIDDEN":
-        return "Your grants do not cover every field in that change, so none of it was applied.";
+        return (
+          this.message ||
+          "Your grants do not cover every field in that change, so none of it was applied."
+        );
+      case "SKUS_FILTER_NOT_ALLOWED":
+        return this.message || "That filter is not available to you.";
+      case "PRODUCTS_FILTER_NOT_ALLOWED":
+        return this.message || "That filter is not available to you.";
       case "SKUS_NO_CHANGES":
         return "That names no editable field.";
       case "SKUS_VARIANT_MISMATCH":
@@ -570,6 +577,9 @@ export class ApiError extends Error {
         // The server names the offending total, which is the whole point of
         // the refusal — a 105% split is a typo worth seeing in full.
         return this.message;
+      case "FINANCE_INVALID_PERIOD":
+        // A quarter that hasn't ended can't be paid yet.
+        return this.message || "That quarter hasn't ended yet. Pick a quarter that is over.";
       case "FINANCE_IMMUTABLE":
         return "Ledger rows are never edited. Post an adjustment against this instead.";
       case "FINANCE_INVALID_TRANSITION":

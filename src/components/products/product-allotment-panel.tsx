@@ -61,10 +61,11 @@ export function ProductAllotmentPanel({
   const unminted = supply > 0 ? Math.max(supply - minted, 0) : 0;
 
   // By claim status: the summary's grouping when readable, else the two
-  // counts every drop:read caller gets, with any remainder kept visible
-  // rather than silently dropped.
-  const claimSegments: PipelineSegment[] = React.useMemo(() => {
-    if (summary) {
+  // counts on the drop, with any remainder kept visible rather than silently
+  // dropped. Both are OMITTED for an artist — then there is no claim
+  // breakdown at all (null), never one derived from other counts.
+  const claimSegments: PipelineSegment[] | null = React.useMemo(() => {
+    if (summary?.byClaimedStatus) {
       return Object.entries(summary.byClaimedStatus)
         .sort(([, a], [, b]) => b - a)
         .map(([k, n], i) => ({
@@ -73,6 +74,7 @@ export function ProductAllotmentPanel({
           color: CLAIM_COLOR[k] ?? SERIES[(i + 1) % SERIES.length],
         }));
     }
+    if (perf.claimed === undefined || perf.unclaimed === undefined) return null;
     const other = Math.max(perf.skuTotal - perf.claimed - perf.unclaimed, 0);
     return [
       { label: "Claimed", value: perf.claimed, color: CLAIM_COLOR.CLAIMED },
@@ -81,8 +83,10 @@ export function ProductAllotmentPanel({
     ];
   }, [summary, perf]);
 
-  const allotment: PipelineSegment[] =
-    supply > 0 ? [...claimSegments, { label: "Not minted", value: unminted, color: UNMINTED_COLOR }] : claimSegments;
+  const allotment: PipelineSegment[] | null =
+    claimSegments && supply > 0
+      ? [...claimSegments, { label: "Not minted", value: unminted, color: UNMINTED_COLOR }]
+      : claimSegments;
 
   const tagStates = summary?.byTagLifecycleState
     ? Object.entries(summary.byTagLifecycleState)
@@ -170,16 +174,18 @@ export function ProductAllotmentPanel({
           />
         </Section>
 
-        <Section
-          title="Allotment by claim status"
-          hint={
-            supply > 0
-              ? "Every declared unit, including those not minted yet."
-              : "Every minted unit."
-          }
-        >
-          <PipelineBar segments={allotment} total={supply > 0 ? supply : undefined} />
-        </Section>
+        {allotment ? (
+          <Section
+            title="Allotment by claim status"
+            hint={
+              supply > 0
+                ? "Every declared unit, including those not minted yet."
+                : "Every minted unit."
+            }
+          >
+            <PipelineBar segments={allotment} total={supply > 0 ? supply : undefined} />
+          </Section>
+        ) : null}
 
         {summary && summary.tagged !== undefined && summary.untagged !== undefined ? (
           <Section title="NFC tag coverage" hint="A unit without a bound chip cannot be claimed by a tap.">
@@ -213,7 +219,7 @@ export function ProductAllotmentPanel({
         ) : null}
       </div>
 
-      {!canReadUnits ? (
+      {!canReadUnits && claimSegments ? (
         <p className="flex items-start gap-2 border-t border-[var(--hairline)] px-4 py-2.5 text-[11px] leading-relaxed text-[var(--text-3)]">
           <Info className="mt-px h-3 w-3 shrink-0" aria-hidden />
           The per-status breakdown and tag coverage need collectible-instance:read; this

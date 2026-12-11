@@ -6,6 +6,7 @@ import { Boxes, Plus, ScanLine } from "lucide-react";
 import { useProductSkuSummary, useProductSkus } from "@/lib/api/hooks";
 import { formatNumber, humanize } from "@/lib/format";
 import { usePermissions } from "@/components/layout/authz-provider";
+import { rowsHaveField, showClaimUi } from "@/lib/claim-visibility";
 import { Badge, Button, Mono, Panel, Tooltip, toneForStatus } from "@/components/ui/primitives";
 import { DataTable, Pagination, type Column } from "@/components/ui/table";
 import { FilterSelect, SearchInput } from "@/components/ui/filters";
@@ -84,6 +85,15 @@ export function SkuUnitsPanel({
   const hasTag = rows.some((u) => "tag" in u);
   const hasOwner = rows.some((u) => "owner" in u);
   const hasTrust = rows.some((u) => "trust" in u);
+  // Claim status is omitted for an artist (and the claimedStatus filter is a
+  // 400 SKUS_FILTER_NOT_ALLOWED). Rows decide, then the summary, then — with
+  // nothing loaded yet — the caller's permission shape.
+  const summaryData = summary.data;
+  const showClaim = showClaimUi(
+    perms,
+    rowsHaveField(rows, "claimedStatus") ??
+      (summaryData ? summaryData.byClaimedStatus !== undefined : undefined)
+  );
 
   const set = (patch: Partial<SkuListParams>) =>
     setParams((p) => ({ ...p, ...patch, page: patch.page ?? 1 }));
@@ -105,16 +115,22 @@ export function SkuUnitsPanel({
           </div>
         ),
       },
-      {
+    ];
+
+    if (showClaim) {
+      cols.push({
         key: "claimed",
         header: "Claimed",
-        cell: (u) => (
-          <Badge tone={toneForStatus(u.claimedStatus)} dot>
-            {humanize(u.claimedStatus)}
-          </Badge>
-        ),
-      },
-    ];
+        cell: (u) =>
+          u.claimedStatus ? (
+            <Badge tone={toneForStatus(u.claimedStatus)} dot>
+              {humanize(u.claimedStatus)}
+            </Badge>
+          ) : (
+            <span className="text-[12px] text-[var(--text-3)]">—</span>
+          ),
+      });
+    }
 
     if (hasTag) {
       cols.push({
@@ -192,7 +208,7 @@ export function SkuUnitsPanel({
     }
 
     return cols;
-  }, [hasTag, hasOwner, hasTrust]);
+  }, [showClaim, hasTag, hasOwner, hasTrust]);
 
   const s = summary.data;
 
@@ -245,7 +261,8 @@ export function SkuUnitsPanel({
         {s ? (
           <div className="flex flex-wrap gap-1.5 border-b border-[var(--hairline)] px-3 py-2.5">
             <Badge tone="neutral">Minted {formatNumber(s.total)}</Badge>
-            {Object.entries(s.byClaimedStatus).map(([k, n]) => (
+            {/* byClaimedStatus is omitted for an artist. */}
+            {Object.entries(s.byClaimedStatus ?? {}).map(([k, n]) => (
               <Badge key={k} tone={toneForStatus(k)}>
                 {humanize(k)} {formatNumber(n)}
               </Badge>
@@ -284,13 +301,15 @@ export function SkuUnitsPanel({
             placeholder="Serial, code or tag"
             className="w-[190px]"
           />
-          <FilterSelect
-            label="Claimed"
-            value={params.claimedStatus}
-            onChange={(v) => set({ claimedStatus: v })}
-            options={CLAIMED_STATUSES}
-            allLabel="Any"
-          />
+          {showClaim ? (
+            <FilterSelect
+              label="Claimed"
+              value={params.claimedStatus}
+              onChange={(v) => set({ claimedStatus: v })}
+              options={CLAIMED_STATUSES}
+              allLabel="Any"
+            />
+          ) : null}
           {/* Only offer a tag filter to someone who can see tags at all. */}
           {hasTag ? (
             <FilterSelect

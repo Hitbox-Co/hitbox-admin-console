@@ -32,6 +32,7 @@ import {
   toneForStatus,
 } from "@/components/ui/primitives";
 import { EmptyState, ErrorState } from "@/components/ui/states";
+import { ARTIST_EARNINGS_COPY, isArtistBalance, noNegative } from "@/lib/earnings";
 
 /**
  * My workspace — the creator's side of the console.
@@ -335,8 +336,8 @@ function EarningsPanel({ query }: { query: ReturnType<typeof useRoyaltyBalances>
       ) : rows.length === 0 ? (
         <EmptyState
           icon={Wallet}
-          title="Nothing accrued yet"
-          description="A royalty is posted when an order against your work is paid."
+          title="Nothing earned yet"
+          description="You earn your share when an item of yours sells."
         />
       ) : (
         <ul className="divide-y divide-[var(--hairline)]">
@@ -354,13 +355,25 @@ function EarningsPanel({ query }: { query: ReturnType<typeof useRoyaltyBalances>
                 </p>
               </div>
 
-              <Figure label="Outstanding" value={formatCurrency(b.outstanding, b.currency)} />
-              <Figure label="Paid" value={formatCurrency(b.paid, b.currency)} />
+              {isArtistBalance(b) ? (
+                // An artist's own row: no claims, no deductions, never below zero.
+                <>
+                  <Figure label="Earned" value={formatCurrency(noNegative(b.accrued), b.currency)} />
+                  <Figure label="In payout" value={formatCurrency(noNegative(b.pendingPayout), b.currency)} />
+                  <Figure label="Paid" value={formatCurrency(noNegative(b.paid), b.currency)} />
+                  {b.returns !== undefined ? <Figure label="Returns" value={formatNumber(b.returns)} /> : null}
+                </>
+              ) : (
+                <>
+                  <Figure label="Outstanding" value={formatCurrency(b.outstanding, b.currency)} />
+                  <Figure label="Paid" value={formatCurrency(b.paid, b.currency)} />
+                </>
+              )}
 
               <Tooltip
                 content={
                   b.thresholdMet
-                    ? "Above the payout threshold on your own rule — this is eligible for the next payout run."
+                    ? "Above your payout threshold: paid in the next quarterly payout, once each sale's 30-day return window has closed."
                     : `Below the ${formatCurrency(b.threshold, b.currency)} threshold set by your rule, so it is not swept yet.`
                 }
               >
@@ -375,7 +388,12 @@ function EarningsPanel({ query }: { query: ReturnType<typeof useRoyaltyBalances>
         </ul>
       )}
 
-      <MoreLink href="/finance/balances" label="Open finance" />
+      {rows.some(isArtistBalance) ? (
+        <p className="border-t border-[var(--hairline)] px-3 py-2 text-[11.5px] leading-relaxed text-[var(--text-3)]">
+          {ARTIST_EARNINGS_COPY}
+        </p>
+      ) : null}
+      <MoreLink href="/finance/balances" label="Open your earnings" />
     </Panel>
   );
 }

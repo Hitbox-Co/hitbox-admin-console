@@ -21,6 +21,8 @@ import {
 import { Amount } from "@/components/ui/money";
 import { ErrorState, NotPermitted } from "@/components/ui/states";
 import type { ReversalReasonCode, RoyaltyEntryDetail } from "@/lib/types";
+import { formatDate } from "@/lib/format";
+import { DEDUCTION_LABEL, artistEntryStatus, isArtistEntry, isDeduction, noNegative } from "@/lib/earnings";
 
 /**
  * One royalty entry, the arithmetic behind it, and every correction posted
@@ -73,6 +75,10 @@ export function RoyaltyEntryDrawer({
   const query = useRoyaltyEntry(entryId);
   const reverse = useReverseRoyaltyEntry(entryId);
   const entry = query.data;
+  // An artist's entry has no `skuId` key: no unit, no claim, no adjustment
+  // trail and no reverse controls are shown to them.
+  const artist = entry ? isArtistEntry(entry) : false;
+  const artistStatus = entry && artist ? artistEntryStatus(entry, formatDate) : null;
 
   const [reversing, setReversing] = React.useState(false);
   const [reasonCode, setReasonCode] =
@@ -120,7 +126,11 @@ export function RoyaltyEntryDrawer({
               </Dialog.Title>
               <Dialog.Description className="mt-0.5 flex flex-wrap items-center gap-2 text-[12px] text-[var(--text-3)]">
                 <Mono className="text-[10px]">{shortId(entryId, 12)}</Mono>
-                {entry ? (
+                {artistStatus ? (
+                  <Badge tone={artistStatus.tone} dot>
+                    {artistStatus.label}
+                  </Badge>
+                ) : entry ? (
                   <Badge tone={toneForStatus(entry.status)} dot>
                     {humanize(entry.status)}
                   </Badge>
@@ -149,27 +159,40 @@ export function RoyaltyEntryDrawer({
                 <CalculationPanel entry={entry} />
 
                 <Facts
-                  rows={[
-                    ["Order", entry.orderId],
-                    ["Rule", entry.ruleId],
-                    ["Unit", entry.skuId ?? "—"],
-                    ["Claim", entry.claimId ?? "—"],
-                    ["Entry type", humanize(entry.entryType)],
-                    ...(entry.adjustsEntryId
-                      ? ([["Adjusts entry", entry.adjustsEntryId]] as [string, string][])
-                      : []),
-                    ["Payout batch", entry.payoutId ?? "Not batched"],
-                    ["Accrued", formatDateTime(entry.accruedAt)],
-                    ["Paid", formatDateTime(entry.paidAt)],
-                  ]}
+                  rows={
+                    artist
+                      ? [
+                          ["Order", entry.orderId],
+                          ["Sale", formatDateTime(entry.saleAt ?? entry.accruedAt)],
+                          ["Payable from", formatDateTime(entry.payableFrom)],
+                          ["Payout", entry.payoutId ?? "Not in a payout yet"],
+                          ["Paid", formatDateTime(entry.paidAt)],
+                        ]
+                      : [
+                          ["Order", entry.orderId],
+                          ["Rule", entry.ruleId],
+                          ["Unit", entry.skuId ?? "—"],
+                          ["Claim", entry.claimId ?? "—"],
+                          ["Entry type", isDeduction(entry) ? DEDUCTION_LABEL : humanize(entry.entryType)],
+                          ...(entry.adjustsEntryId
+                            ? ([["Adjusts entry", entry.adjustsEntryId]] as [string, string][])
+                            : []),
+                          ["Payout batch", entry.payoutId ?? "Not batched"],
+                          ["Sale", formatDateTime(entry.saleAt)],
+                          ["Payable from", formatDateTime(entry.payableFrom)],
+                          ["Accrued", formatDateTime(entry.accruedAt)],
+                          ["Paid", formatDateTime(entry.paidAt)],
+                        ]
+                  }
                 />
 
-                <Adjustments entry={entry} />
+                {/* Always [] for an artist; the section is not offered to them at all. */}
+                {artist ? null : <Adjustments entry={entry} />}
               </>
             ) : null}
           </div>
 
-          {entry ? (
+          {entry && !artist ? (
             <div className="space-y-3 border-t border-[var(--hairline)] px-4 py-3">
               {!canReverse ? (
                 <NotPermitted
@@ -263,11 +286,19 @@ export function RoyaltyEntryDrawer({
 }
 
 function AmountHeader({ entry }: { entry: RoyaltyEntryDetail }) {
+  const artist = isArtistEntry(entry);
+  const deduction = !artist && isDeduction(entry);
   return (
     <Panel className="px-4 py-3.5">
-      <p className="text-[11px] text-[var(--text-3)]">Royalty amount</p>
-      <p className="tnum mt-0.5 text-[26px] font-semibold leading-[1.15] tracking-[-0.02em] text-[var(--text-1)]">
-        {formatCurrency(entry.amount, entry.currency)}
+      <p className="text-[11px] text-[var(--text-3)]">
+        {deduction ? `${DEDUCTION_LABEL} — taken off the next quarter's payout` : artist ? "Your share" : "Royalty amount"}
+      </p>
+      <p
+        className={`tnum mt-0.5 text-[26px] font-semibold leading-[1.15] tracking-[-0.02em] ${
+          deduction ? "text-[var(--danger)]" : "text-[var(--text-1)]"
+        }`}
+      >
+        {formatCurrency(artist ? noNegative(entry.amount) : entry.amount, entry.currency)}
       </p>
       <p className="mt-1 text-[12px] text-[var(--text-3)]">
         {entry.currency} · {humanize(entry.payee.type)}

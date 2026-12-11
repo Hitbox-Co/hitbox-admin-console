@@ -7,6 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
+    "verify:earnings": "tsx scripts/verify-earnings.ts",
     "verify:gating": "tsx scripts/verify-gating.ts",
     "typecheck": "tsc --noEmit",
     "build:icons": "node scripts/build-icons.mjs",

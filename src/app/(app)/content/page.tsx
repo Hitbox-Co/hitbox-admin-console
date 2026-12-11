@@ -81,11 +81,14 @@ function ContentView() {
               value={formatNumber(c!.newBundles)}
               hint="Bundles created"
             />
-            <StatCard
-              label="Unlocks"
-              value={formatCompact(c!.unlocksThisPeriod)}
-              hint="Across all bundles this period"
-            />
+            {/* Absent for an artist login: who unlocked what is claim data. */}
+            {c!.unlocksThisPeriod !== undefined ? (
+              <StatCard
+                label="Unlocks"
+                value={formatCompact(c!.unlocksThisPeriod)}
+                hint="Across all bundles this period"
+              />
+            ) : null}
             <StatCard
               label="Avg. access count"
               value={c!.avgAccessCount.toFixed(1)}
@@ -107,15 +110,17 @@ function ContentView() {
                   color={SERIES[0]}
                   hint={`${formatNumber(c!.totalBundles - c!.activeBundles)} inactive or ended`}
                 />
-                <Meter
-                  label="Unlocks per active bundle"
-                  value={Math.round(c!.unlocksThisPeriod / Math.max(c!.activeBundles, 1))}
-                  max={Math.max(
-                    50,
-                    Math.round(c!.unlocksThisPeriod / Math.max(c!.activeBundles, 1))
-                  )}
-                  color={SERIES[2]}
-                />
+                {c!.unlocksThisPeriod !== undefined ? (
+                  <Meter
+                    label="Unlocks per active bundle"
+                    value={Math.round(c!.unlocksThisPeriod / Math.max(c!.activeBundles, 1))}
+                    max={Math.max(
+                      50,
+                      Math.round(c!.unlocksThisPeriod / Math.max(c!.activeBundles, 1))
+                    )}
+                    color={SERIES[2]}
+                  />
+                ) : null}
               </div>
             </Panel>
 

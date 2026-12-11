@@ -13,6 +13,9 @@ import { EmptyState, ErrorState, TableSkeleton } from "@/components/ui/states";
 import { Meter } from "@/components/charts/charts";
 import { STATUS } from "@/components/charts/palette";
 import { FINANCE_CURRENCIES, type RoyaltyBalance } from "@/lib/types";
+import { usePermissions } from "@/components/layout/authz-provider";
+import { ArtistEarnings } from "@/components/finance/artist-earnings";
+import { artistView, isArtistBalance } from "@/lib/earnings";
 
 /**
  * What each payee has earned, is owed and has been paid — per currency.
@@ -26,6 +29,26 @@ import { FINANCE_CURRENCIES, type RoyaltyBalance } from "@/lib/types";
  * system does not have.
  */
 export default function BalancesPage() {
+  const scopeIsOwn = usePermissions().financeScope() === "own";
+  const all = useRoyaltyBalances(undefined);
+  // An artist's rows carry no `reversed` (staff always get one): that, not a
+  // role name, picks the artist's earnings screen.
+  if (all.isLoading) return <Panel><TableSkeleton rows={4} cols={4} /></Panel>;
+  if (!all.isError && artistView(all.data, isArtistBalance, scopeIsOwn)) {
+    return <ArtistBalancesView balances={all.data ?? []} />;
+  }
+  return <StaffBalances />;
+}
+
+function ArtistBalancesView({ balances }: { balances: RoyaltyBalance[] }) {
+  usePageChrome({
+    title: "Earnings",
+    description: "What you have earned, what is in a payout, and what has been paid.",
+  });
+  return <ArtistEarnings balances={balances} />;
+}
+
+function StaffBalances() {
   const [currency, setCurrency] = React.useState<string | undefined>(undefined);
   const query = useRoyaltyBalances(currency);
   /*
@@ -100,7 +123,15 @@ export default function BalancesPage() {
         key: "accrued",
         header: "Accrued",
         numeric: true,
-        cell: (r) => formatCurrency(r.accrued, r.currency),
+        // Below zero while a late-return deduction waits for the next payout.
+        cell: (r) =>
+          r.accrued.trim().startsWith("-") ? (
+            <Tooltip content="Below zero: a late-return deduction is waiting to come off the next quarter's payout.">
+              <span className="cursor-help text-[var(--danger)]">{formatCurrency(r.accrued, r.currency)}</span>
+            </Tooltip>
+          ) : (
+            formatCurrency(r.accrued, r.currency)
+          ),
       },
       {
         key: "pending",
@@ -123,7 +154,7 @@ export default function BalancesPage() {
         header: "Reversed",
         numeric: true,
         cell: (r) =>
-          Number.parseFloat(r.reversed) > 0 ? (
+          r.reversed !== undefined && Number.parseFloat(r.reversed) > 0 ? (
             <span className="text-[var(--danger)]">
               {formatCurrency(r.reversed, r.currency)}
             </span>
@@ -161,7 +192,7 @@ export default function BalancesPage() {
         <Panel>
           <PanelHeader
             title={`${ready.length} ${ready.length === 1 ? "payee has" : "payees have"} reached their threshold`}
-            description="Scheduling a sweep on the Payouts tab batches these. A payee below their bar is skipped with a reason rather than silently dropped."
+            description="The server batches these automatically in the first week of each quarter, for sales whose 30-day return window has closed. The Payouts tab can also run a quarter by hand; a payee below their bar is skipped with a reason."
           />
         </Panel>
       ) : null}
@@ -200,7 +231,7 @@ export default function BalancesPage() {
                 description={
                   currency
                     ? `Nothing has accrued in ${currency}.`
-                    : "Royalties accrue when a buyer claims a unit, not when the order is placed."
+                    : "Royalties are earned when an order is paid."
                 }
               />
             }

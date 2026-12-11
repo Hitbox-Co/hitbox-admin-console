@@ -13,6 +13,10 @@ import { usePermissions } from "@/components/layout/authz-provider";
 import { EmptyState, ErrorState, TableSkeleton } from "@/components/ui/states";
 import { RoyaltyEntryDrawer } from "@/components/finance/royalty-entry-drawer";
 import { FINANCE_CURRENCIES, type RoyaltyEntry } from "@/lib/types";
+import { ArtistEarningsNote, ArtistEntriesPanel } from "@/components/finance/artist-earnings";
+import { DEDUCTION_LABEL, artistView, isArtistEntry, isDeduction } from "@/lib/earnings";
+import { formatDate } from "@/lib/format";
+import { Tooltip } from "@/components/ui/primitives";
 
 const STATUSES = ["ACCRUED", "PENDING_PAYOUT", "PAID", "REVERSED"];
 const ENTRY_TYPES = ["ORIGINAL", "ADJUSTMENT"];
@@ -26,6 +30,28 @@ const ENTRY_TYPES = ["ORIGINAL", "ADJUSTMENT"];
  * freely — it cannot be used to widen anything.
  */
 export default function RoyaltyEntriesPage() {
+  const scopeIsOwn = usePermissions().financeScope() === "own";
+  // The same first page the list asks for (same cache entry). An artist's rows
+  // carry no `skuId` key: that, not a role name, picks the artist view.
+  const probe = useRoyaltyEntries({ page: 1, limit: 20 });
+  if (probe.isLoading) return <Panel><TableSkeleton rows={10} cols={6} /></Panel>;
+  if (!probe.isError && artistView(probe.data?.items, isArtistEntry, scopeIsOwn)) return <ArtistRoyalties />;
+  return <StaffRoyalties />;
+}
+
+function ArtistRoyalties() {
+  usePageChrome({ title: "Sales", description: "Each sale of yours and your share of it." });
+  return (
+    <div className="space-y-4">
+      <Panel className="px-4 py-3">
+        <ArtistEarningsNote />
+      </Panel>
+      <ArtistEntriesPanel />
+    </div>
+  );
+}
+
+function StaffRoyalties() {
   const list = useListState<{
     status?: string;
     entryType?: string;
@@ -77,7 +103,9 @@ export default function RoyaltyEntriesPage() {
             className={
               r.status === "REVERSED"
                 ? "text-[var(--text-3)] line-through"
-                : "font-medium text-[var(--text-1)]"
+                : isDeduction(r)
+                  ? "font-medium text-[var(--danger)]"
+                  : "font-medium text-[var(--text-1)]"
             }
           >
             {formatCurrency(r.amount, r.currency)}
@@ -109,7 +137,15 @@ export default function RoyaltyEntriesPage() {
         key: "type",
         header: "Type",
         cell: (r) =>
-          r.entryType === "ADJUSTMENT" ? (
+          isDeduction(r) ? (
+            <Tooltip content="A return processed after the sale was paid (or a lost dispute). It comes off the payee's next quarterly payout.">
+              <span>
+                <Badge tone="danger" className="px-1 py-0 text-[10px]">
+                  {DEDUCTION_LABEL}
+                </Badge>
+              </span>
+            </Tooltip>
+          ) : r.entryType === "ADJUSTMENT" ? (
             <Badge tone="info" className="px-1 py-0 text-[10px]">
               Adjustment
             </Badge>
@@ -127,10 +163,19 @@ export default function RoyaltyEntriesPage() {
         ),
       },
       {
-        key: "accrued",
-        header: "Accrued",
+        key: "sale",
+        header: "Sale",
         cell: (r) => (
-          <span className="tnum text-[12px]">{formatDateTime(r.accruedAt)}</span>
+          <span className="tnum text-[12px]">{formatDateTime(r.saleAt ?? r.accruedAt)}</span>
+        ),
+      },
+      {
+        key: "payable",
+        header: "Payable from",
+        cell: (r) => (
+          <span className="tnum text-[12px] text-[var(--text-2)]">
+            {r.payableFrom ? formatDate(r.payableFrom) : "—"}
+          </span>
         ),
       },
       {
@@ -213,7 +258,7 @@ export default function RoyaltyEntriesPage() {
                   description={
                     list.active
                       ? "Try clearing the filters. An id outside your scope returns nothing rather than an error."
-                      : "Royalties accrue when a buyer claims a unit — not when the order is placed or paid."
+                      : "A royalty is earned when an order is paid, and becomes payable 30 days later."
                   }
                 />
               }
