@@ -12,6 +12,7 @@ import { requiredKeys } from "@/lib/required-fields";
 import { Button, Field, Input } from "@/components/ui/primitives";
 import type { Role, ScopeType } from "@/lib/types";
 import { ORGANIZATION_OPTIONS } from "./organizations";
+import { SCOPE_LABEL, defaultScopeFor, explicitScopeOptions, isArtistFamily, scopeHint } from "@/lib/role-scope";
 
 /**
  * `email` and `roleId` are the only unconditionally required fields
@@ -75,13 +76,12 @@ export function InviteDialog({ onClose }: { onClose: () => void }) {
   // the role's natural scope, so the dashboard does not have to know that
   // BRAND_ADMIN is org-scoped and HITBOX_SUPPORT is not. This mirrors that
   // rule only to LABEL the default, never to send it.
-  const naturalScope: ScopeType = selectedRole
-    ? selectedRole.entityGroup === "brand_artist"
-      ? "ORGANIZATION"
-      : selectedRole.entityGroup === "end_user"
-        ? "OWN"
-        : "GLOBAL"
-    : "GLOBAL";
+  const naturalScope: ScopeType = selectedRole ? defaultScopeFor(selectedRole.entityGroup) : "GLOBAL";
+  // Only the scopes the server accepts for this role's family are offered.
+  const scopeChoices = selectedRole ? explicitScopeOptions(selectedRole.entityGroup) : [];
+  // Brand/artist roles: no organization → the server files them under a
+  // one-person organization, so the field is optional for them only.
+  const orgOptional = !!selectedRole && isArtistFamily(selectedRole.entityGroup);
 
   const effectiveScope = (scopeType || naturalScope) as ScopeType;
   const activeRoles = (rolesQuery.data ?? []).filter((r) => r.isActive);
@@ -93,7 +93,7 @@ export function InviteDialog({ onClose }: { onClose: () => void }) {
     if (!inviteSchema.shape.email.safeParse(email.trim()).success)
       next.email = "Enter a valid email address.";
     if (!roleId) next.roleId = "Pick a role.";
-    if (effectiveScope === "ORGANIZATION" && !organizationId)
+    if (effectiveScope === "ORGANIZATION" && !organizationId && !orgOptional)
       next.organizationId = "Required for organization scope.";
     setErrors(next);
     if (Object.keys(next).length) return;
@@ -103,7 +103,8 @@ export function InviteDialog({ onClose }: { onClose: () => void }) {
         email: email.trim(),
         roleId,
         scopeType: scopeType || undefined,
-        organizationId: effectiveScope === "ORGANIZATION" ? organizationId : undefined,
+        organizationId:
+          effectiveScope === "ORGANIZATION" && organizationId ? organizationId : undefined,
       },
       {
         onSuccess: (result) => {
@@ -207,35 +208,46 @@ export function InviteDialog({ onClose }: { onClose: () => void }) {
             <Field
               label="Scope"
               hint={
-                selectedRole
-                  ? `Leave as default to use this role's natural scope (${humanize(naturalScope)}).`
-                  : undefined
+                selectedRole ? scopeHint(selectedRole.entityGroup) : undefined
               }
             >
               <select
                 value={scopeType}
-                disabled={!selectedRole}
+                disabled={!selectedRole || scopeChoices.length === 0}
                 onChange={(e) => setScopeType(e.target.value as ScopeType | "")}
                 className="h-8 w-full rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-2)] px-2 text-[13px] text-[var(--text-1)] transition-colors hover:border-[var(--hairline-strong)] disabled:opacity-50"
               >
                 <option value="">
                   Default{selectedRole ? ` — ${humanize(naturalScope)}` : ""}
                 </option>
-                <option value="GLOBAL">Global</option>
-                <option value="ORGANIZATION">Organization</option>
-                <option value="OWN">Own records</option>
+                {scopeChoices.map((s) => (
+                  <option key={s} value={s}>
+                    {SCOPE_LABEL[s]}
+                  </option>
+                ))}
               </select>
             </Field>
 
             {/* An org-scoped role with no organizationId is a 400. */}
             {effectiveScope === "ORGANIZATION" && selectedRole ? (
-              <Field label="Organization" error={errors.organizationId} required>
+              <Field
+                label="Organization"
+                error={errors.organizationId}
+                required={!orgOptional}
+                hint={
+                  orgOptional
+                    ? "Leave empty for a self-releasing artist: they are filed under their own one-person organization."
+                    : undefined
+                }
+              >
                 <select
                   value={organizationId}
                   onChange={(e) => setOrganizationId(e.target.value)}
                   className="h-8 w-full rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-2)] px-2 text-[13px] text-[var(--text-1)] transition-colors hover:border-[var(--hairline-strong)]"
                 >
-                  <option value="">Select an organization…</option>
+                  <option value="">
+                    {orgOptional ? "Their own organization" : "Select an organization…"}
+                  </option>
                   {ORGANIZATION_OPTIONS.map((o) => (
                     <option key={o.id} value={o.id}>
                       {o.name}

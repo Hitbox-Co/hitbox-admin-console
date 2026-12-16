@@ -25,6 +25,7 @@ import {
 import { EmptyState, ErrorState } from "@/components/ui/states";
 import type { Role, ScopeType, TeamMember } from "@/lib/types";
 import { ORGANIZATION_OPTIONS } from "./organizations";
+import { SCOPE_LABEL, defaultScopeFor, explicitScopeOptions, isArtistFamily, isLegacyScope, scopeHint } from "@/lib/role-scope";
 
 /**
  * `roleId` is always required (POST body, admin-write-apis.md §7).
@@ -67,13 +68,12 @@ export function AssignmentDrawer({
   );
 
   // `scopeType` is optional — it defaults to the role's natural scope.
-  const naturalScope: ScopeType = selectedRole
-    ? selectedRole.entityGroup === "brand_artist"
-      ? "ORGANIZATION"
-      : selectedRole.entityGroup === "end_user"
-        ? "OWN"
-        : "GLOBAL"
-    : "GLOBAL";
+  const naturalScope: ScopeType = selectedRole ? defaultScopeFor(selectedRole.entityGroup) : "GLOBAL";
+  // Only the scopes the server accepts for this role's family are offered.
+  const scopeChoices = selectedRole ? explicitScopeOptions(selectedRole.entityGroup) : [];
+  // Brand/artist roles: no organization → the server files them under a
+  // one-person organization, so the field is optional for them only.
+  const orgOptional = !!selectedRole && isArtistFamily(selectedRole.entityGroup);
 
   const effectiveScope = (scopeType || naturalScope) as ScopeType;
 
@@ -83,6 +83,7 @@ export function AssignmentDrawer({
   // simplest honest rule: still offer it, since (roleId, organizationId) is
   // the real uniqueness key and the backend enforces duplicates itself.
   const held = new Set(liveAssignments.map((a) => a.roleId));
+  const roleGroup = new Map((rolesQuery.data ?? []).map((r) => [r.id, r.entityGroup]));
   const available = (rolesQuery.data ?? []).filter(
     (r) => r.isActive && (r.entityGroup === "brand_artist" || !held.has(r.id))
   );
@@ -91,7 +92,7 @@ export function AssignmentDrawer({
     e.preventDefault();
     const next: Record<string, string> = {};
     if (!roleId) next.roleId = "Pick a role.";
-    if (effectiveScope === "ORGANIZATION" && !organizationId)
+    if (effectiveScope === "ORGANIZATION" && !organizationId && !orgOptional)
       next.organizationId = "Required for organization scope.";
     setErrors(next);
     if (Object.keys(next).length) return;
@@ -100,11 +101,23 @@ export function AssignmentDrawer({
       {
         roleId,
         scopeType: scopeType || undefined,
-        organizationId: effectiveScope === "ORGANIZATION" ? organizationId : undefined,
+        organizationId:
+          effectiveScope === "ORGANIZATION" && organizationId ? organizationId : undefined,
       },
       {
-        onSuccess: () => {
-          toast.success("Role assigned");
+        onSuccess: (stored) => {
+          // The server may correct the scope (an artist role is always
+          // organization-scoped, filed under a solo organization if none was
+          // picked), so say what was actually stored.
+          toast.success(
+            stored
+              ? `Role assigned — ${SCOPE_LABEL[stored.scopeType]}${
+                  stored.organizationId
+                    ? ` (${ORGANIZATION_OPTIONS.find((o) => o.id === stored.organizationId)?.name ?? "their own organization"})`
+                    : ""
+                }.`
+              : "Role assigned"
+          );
           setRoleId("");
           setScopeType("");
           setOrganizationId("");
@@ -183,6 +196,15 @@ export function AssignmentDrawer({
                           <Badge tone="neutral" className="px-1 py-0 text-[10px]">
                             {humanize(a.scopeType)}
                           </Badge>
+                          {isLegacyScope(roleGroup.get(a.roleId), a.scopeType) ? (
+                            <Tooltip content="Granted before scopes were checked. This role is no longer accepted at this scope: revoke it and assign it again with the default scope.">
+                              <span>
+                                <Badge tone="warning" className="px-1 py-0 text-[10px]">
+                                  Wrong scope
+                                </Badge>
+                              </span>
+                            </Tooltip>
+                          ) : null}
                           {a.organizationId ? (
                             <Badge tone="info" className="px-1 py-0 text-[10px]">
                               {ORGANIZATION_OPTIONS.find(
@@ -266,35 +288,46 @@ export function AssignmentDrawer({
               <Field
                 label="Scope"
                 hint={
-                  selectedRole
-                    ? `Leave as default to use this role's natural scope (${humanize(naturalScope)}).`
-                    : undefined
+                  selectedRole ? scopeHint(selectedRole.entityGroup) : undefined
                 }
               >
                 <select
                   value={scopeType}
-                  disabled={!selectedRole}
+                  disabled={!selectedRole || scopeChoices.length === 0}
                   onChange={(e) => setScopeType(e.target.value as ScopeType | "")}
                   className="h-8 w-full rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-2)] px-2 text-[13px] text-[var(--text-1)] transition-colors hover:border-[var(--hairline-strong)] disabled:opacity-50"
                 >
                   <option value="">
                     Default{selectedRole ? ` — ${humanize(naturalScope)}` : ""}
                   </option>
-                  <option value="GLOBAL">Global</option>
-                  <option value="ORGANIZATION">Organization</option>
-                  <option value="OWN">Own records</option>
+                  {scopeChoices.map((s) => (
+                    <option key={s} value={s}>
+                      {SCOPE_LABEL[s]}
+                    </option>
+                  ))}
                 </select>
               </Field>
 
               {/* organizationId is required for ORGANIZATION and rejected otherwise. */}
               {effectiveScope === "ORGANIZATION" && selectedRole ? (
-                <Field label="Organization" error={errors.organizationId} required>
+                <Field
+                  label="Organization"
+                  error={errors.organizationId}
+                  required={!orgOptional}
+                  hint={
+                    orgOptional
+                      ? "Leave empty for a self-releasing artist: they are filed under their own one-person organization."
+                      : undefined
+                  }
+                >
                   <select
                     value={organizationId}
                     onChange={(e) => setOrganizationId(e.target.value)}
                     className="h-8 w-full rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-2)] px-2 text-[13px] text-[var(--text-1)] transition-colors hover:border-[var(--hairline-strong)]"
                   >
-                    <option value="">Select an organization…</option>
+                    <option value="">
+                      {orgOptional ? "Their own organization" : "Select an organization…"}
+                    </option>
                     {ORGANIZATION_OPTIONS.map((o) => (
                       <option key={o.id} value={o.id}>
                         {o.name}

@@ -632,6 +632,9 @@ export class ApiError extends Error {
         return "This person already holds that role at that scope.";
       case "ACCESS_CONTROL_MISSING_ORG_SCOPE":
         return "This role is organization-scoped — choose an organization.";
+      case "ACCESS_CONTROL_SCOPE_NOT_ALLOWED":
+        // The server names the role and scope ("ARTIST cannot be assigned at GLOBAL scope.").
+        return this.message || "This role cannot be held at that scope.";
       case "ACCESS_CONTROL_ROLE_NOT_FOUND":
         return "That role no longer exists, or has been deactivated.";
 

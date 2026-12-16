@@ -588,7 +588,11 @@ export function useAssignRole(userId: string) {
       roleId: string;
       scopeType?: ScopeType;
       organizationId?: string | null;
-    }) => api.post<unknown>(`admin/authz/users/${userId}/roles`, payload),
+    }) =>
+      api
+        .post<unknown>(`admin/authz/users/${userId}/roles`, payload)
+        // The stored scope, which the server may have corrected.
+        .then(unwrap<RoleAssignment>),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["authz", "user-roles", userId] });
       qc.invalidateQueries({ queryKey: ["authz", "team"] });
