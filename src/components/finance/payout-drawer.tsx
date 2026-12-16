@@ -336,6 +336,7 @@ function factsFor(payout: Payout): [string, string][] {
       "Payee id",
       payout.payee.artistId ?? payout.payee.organizationId ?? "—",
     ],
+    ["Quarter", payout.periodLabel ?? "Before quarterly payouts"],
     ["Threshold applied", payout.thresholdApplied ?? "The payee's own rule"],
     ["Scheduled", formatDateTime(payout.scheduledAt)],
     ["Approved", formatDateTime(payout.approvedAt)],

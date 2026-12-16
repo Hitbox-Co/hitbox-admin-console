@@ -6,6 +6,8 @@ import { useDashboard } from "@/lib/api/hooks";
 import { formatCompact, formatNumber } from "@/lib/format";
 import { usePageChrome } from "@/components/layout/app-shell";
 import { PageGuard } from "@/components/layout/page-guard";
+import { usePermissions } from "@/components/layout/authz-provider";
+import { AddContentToDropsPanel } from "@/components/artist/drop-content-shortcuts";
 import { Panel, PanelHeader, Segmented } from "@/components/ui/primitives";
 import { StatCard } from "@/components/dashboard/stat-card";
 import { CardSkeleton, EmptyState, ErrorState, NotPermitted } from "@/components/ui/states";
@@ -33,6 +35,8 @@ export default function ContentPage() {
 function ContentView() {
   const [period, setPeriod] = React.useState<Period>("month");
   const query = useDashboard({ period });
+  // Artists add content per drop; this page only reports. Show them the way in.
+  const isArtist = usePermissions().canOpen("/artist/drops");
 
   usePageChrome({
     title: "Exclusive content",
@@ -44,6 +48,7 @@ function ContentView() {
 
   return (
     <div className="space-y-4">
+      {isArtist ? <AddContentToDropsPanel /> : null}
       <Segmented
         value={period}
         onChange={setPeriod}
@@ -81,11 +86,14 @@ function ContentView() {
               value={formatNumber(c!.newBundles)}
               hint="Bundles created"
             />
-            <StatCard
-              label="Unlocks"
-              value={formatCompact(c!.unlocksThisPeriod)}
-              hint="Across all bundles this period"
-            />
+            {/* Absent for an artist login: who unlocked what is claim data. */}
+            {c!.unlocksThisPeriod !== undefined ? (
+              <StatCard
+                label="Unlocks"
+                value={formatCompact(c!.unlocksThisPeriod)}
+                hint="Across all bundles this period"
+              />
+            ) : null}
             <StatCard
               label="Avg. access count"
               value={c!.avgAccessCount.toFixed(1)}
@@ -107,15 +115,17 @@ function ContentView() {
                   color={SERIES[0]}
                   hint={`${formatNumber(c!.totalBundles - c!.activeBundles)} inactive or ended`}
                 />
-                <Meter
-                  label="Unlocks per active bundle"
-                  value={Math.round(c!.unlocksThisPeriod / Math.max(c!.activeBundles, 1))}
-                  max={Math.max(
-                    50,
-                    Math.round(c!.unlocksThisPeriod / Math.max(c!.activeBundles, 1))
-                  )}
-                  color={SERIES[2]}
-                />
+                {c!.unlocksThisPeriod !== undefined ? (
+                  <Meter
+                    label="Unlocks per active bundle"
+                    value={Math.round(c!.unlocksThisPeriod / Math.max(c!.activeBundles, 1))}
+                    max={Math.max(
+                      50,
+                      Math.round(c!.unlocksThisPeriod / Math.max(c!.activeBundles, 1))
+                    )}
+                    color={SERIES[2]}
+                  />
+                ) : null}
               </div>
             </Panel>
 

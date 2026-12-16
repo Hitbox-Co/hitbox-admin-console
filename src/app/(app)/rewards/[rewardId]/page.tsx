@@ -3,34 +3,21 @@
 import * as React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import * as Dialog from "@radix-ui/react-dialog";
-import { toast } from "sonner";
-import {
-  ArchiveRestore,
-  ArrowLeft,
-  Gift,
-  Lock,
-  Power,
-  PowerOff,
-  RefreshCw,
-  ShieldAlert,
-  Trash2,
-  Users,
-  X,
-} from "lucide-react";
-import { ApiError } from "@/lib/api/client";
+import { ArrowLeft, Gift, Lock, RefreshCw, ShieldAlert, Users } from "lucide-react";
 import { useAdminReward, useModerateReward, useRewardUnlocks } from "@/lib/api/hooks";
 import { formatBytes, formatDateTime, formatNumber, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { usePageChrome } from "@/components/layout/app-shell";
 import { usePermissions } from "@/components/layout/authz-provider";
 import { PageGuard } from "@/components/layout/page-guard";
-import { Badge, Button, Field, Panel, Segmented, Skeleton, Textarea } from "@/components/ui/primitives";
+import { Badge, Button, Panel, Segmented, Skeleton } from "@/components/ui/primitives";
 import { DataTable, Pagination, type Column } from "@/components/ui/table";
 import { EmptyState, ErrorState } from "@/components/ui/states";
-import { Preview, StatusBadge, rewardContentsSummary } from "@/components/artist/collection-reward-tab";
+import { Preview, StatusBadge } from "@/components/artist/collection-reward-tab";
 import { ResourceHistory } from "@/components/artist/collection-history";
-import type { AdminRewardDetail, RewardModerationAction, RewardUnlockRow } from "@/lib/types";
+import { ModerationButtons } from "@/components/rewards/moderation";
+import { ContentMix } from "@/components/rewards/content-mix";
+import type { AdminRewardDetail, RewardUnlockRow } from "@/lib/types";
 
 /**
  * One collection reward, for review and moderation (admin-rewards-api.md).
@@ -145,7 +132,6 @@ function RewardView() {
 /* ------------------------------------------------------------------ */
 
 function Header({ r }: { r: AdminRewardDetail }) {
-  const contents = rewardContentsSummary(r.itemCounts);
   return (
     <div className="relative overflow-hidden rounded-2xl border border-[var(--hairline)] bg-[var(--surface-1)]">
       <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_100%_0%,rgba(200,109,215,0.16),transparent_55%)]" />
@@ -183,7 +169,9 @@ function Header({ r }: { r: AdminRewardDetail }) {
             <Chip icon={Lock}>
               Requires {formatNumber(r.requiredDrops)} drop{r.requiredDrops === 1 ? "" : "s"}
             </Chip>
-            {contents ? <Chip icon={Gift}>{contents}</Chip> : null}
+            <span className="inline-flex items-center rounded-full border border-[var(--hairline)] bg-[var(--surface-2)] px-2.5 py-1">
+              <ContentMix counts={r.itemCounts} />
+            </span>
           </div>
         </div>
         <Actions r={r} />
@@ -201,178 +189,16 @@ function Chip({ icon: Icon, children }: { icon: typeof Users; children: React.Re
   );
 }
 
-/* ------------------------------------------------------------------ */
-/* Moderation                                                          */
-/* ------------------------------------------------------------------ */
-
-const ACTION_COPY: Record<
-  RewardModerationAction,
-  { label: string; title: string; body: string; reasonRequired: boolean; danger: boolean; icon: typeof Power; done: string }
-> = {
-  "switch-off": {
-    label: "Switch off",
-    title: "Switch this reward off?",
-    body: "Fans can't open it and nobody new unlocks it. It's locked: the artist can still fix the files, but only staff can switch it back on. Nothing is deleted.",
-    reasonRequired: true,
-    danger: true,
-    icon: PowerOff,
-    done: "Reward switched off and locked",
-  },
-  remove: {
-    label: "Remove",
-    title: "Remove this reward?",
-    body: "It's taken down and locked. Files and fans' unlocks are kept, so restoring brings it all back.",
-    reasonRequired: true,
-    danger: true,
-    icon: Trash2,
-    done: "Reward removed and locked",
-  },
-  "switch-on": {
-    label: "Switch on",
-    title: "Switch this reward back on?",
-    body: "The lock is lifted. Fans who had it can open it again, and anyone who completed the set meanwhile gets it.",
-    reasonRequired: false,
-    danger: false,
-    icon: Power,
-    done: "Reward switched on",
-  },
-  restore: {
-    label: "Restore",
-    title: "Restore this reward?",
-    body: "The removal and lock are lifted. If HitBox had also switched it off, it comes back off — but unlocked, so the artist can switch it on.",
-    reasonRequired: false,
-    danger: false,
-    icon: ArchiveRestore,
-    done: "Reward restored",
-  },
-};
-
 function Actions({ r }: { r: AdminRewardDetail }) {
-  const [pending, setPending] = React.useState<RewardModerationAction | null>(null);
-  const actions: RewardModerationAction[] = [];
-  if (r.moderation.locked && r.status === "OFF") actions.push("switch-on");
-  if (r.moderation.locked && r.status === "REMOVED") actions.push("restore");
-  if (r.status === "ON") actions.push("switch-off");
-  if (r.status !== "REMOVED") actions.push("remove");
-
-  if (!actions.length) return null;
-  return (
-    <div className="flex flex-wrap gap-2">
-      {actions.map((a) => {
-        const c = ACTION_COPY[a];
-        return (
-          <Button
-            key={a}
-            variant={c.danger ? (a === "remove" ? "ghost" : "danger") : "primary"}
-            size="sm"
-            className={a === "remove" ? "text-[var(--danger)]" : undefined}
-            onClick={() => setPending(a)}
-          >
-            <c.icon className="h-3.5 w-3.5" /> {c.label}
-          </Button>
-        );
-      })}
-      {pending ? <ModerationDialog r={r} action={pending} onClose={() => setPending(null)} /> : null}
-    </div>
-  );
-}
-
-function ModerationDialog({
-  r,
-  action,
-  onClose,
-}: {
-  r: AdminRewardDetail;
-  action: RewardModerationAction;
-  onClose: () => void;
-}) {
-  const c = ACTION_COPY[action];
   const run = useModerateReward(r.id);
-  const [reason, setReason] = React.useState("");
-  const [error, setError] = React.useState<string | null>(null);
-
-  const submit = (e: React.FormEvent) => {
-    e.preventDefault();
-    const text = reason.trim();
-    if (c.reasonRequired && !text) {
-      setError("A reason is required — the artist sees it.");
-      return;
-    }
-    run.mutate(
-      { action, reason: text || undefined },
-      {
-        onSuccess: () => {
-          toast.success(c.done);
-          onClose();
-        },
-        // 409s carry the precise wording — shown exactly as returned.
-        onError: (err) => setError(err instanceof ApiError ? err.friendly : "That didn't work."),
-      }
-    );
-  };
-
   return (
-    <Dialog.Root open onOpenChange={(o) => !o && onClose()}>
-      <Dialog.Portal>
-        <Dialog.Overlay className="rx-overlay fixed inset-0 z-[60] bg-[rgba(0,0,0,0.55)] backdrop-blur-[2px]" />
-        <Dialog.Content className="rx-content rx-anchored fixed left-1/2 top-1/2 z-[60] w-[min(460px,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 rounded-[14px] border border-[var(--hairline-strong)] bg-[var(--surface-1)] shadow-[var(--shadow-3)]">
-          <div className="flex items-start justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3.5">
-            <div>
-              <Dialog.Title className="text-[14.5px] font-semibold text-[var(--text-1)]">{c.title}</Dialog.Title>
-              <Dialog.Description className="mt-0.5 text-[12px] text-[var(--text-3)]">
-                {r.name} · {r.collection.artist.name}
-              </Dialog.Description>
-            </div>
-            <Dialog.Close asChild>
-              <Button variant="ghost" size="icon-sm" aria-label="Close">
-                <X className="h-4 w-4" />
-              </Button>
-            </Dialog.Close>
-          </div>
-          <form onSubmit={submit} className="space-y-4 px-4 py-4">
-            <p className="text-[12.5px] leading-relaxed text-[var(--text-2)]">{c.body}</p>
-            <Field
-              label={c.reasonRequired ? "Reason (shown to the artist)" : "Reason (optional)"}
-              htmlFor="mod-reason"
-              required={c.reasonRequired}
-              error={error ?? undefined}
-              hint={`${reason.length}/500 · kept in the audit trail`}
-            >
-              <Textarea
-                id="mod-reason"
-                rows={3}
-                maxLength={500}
-                value={reason}
-                onChange={(e) => {
-                  setReason(e.target.value);
-                  setError(null);
-                }}
-                placeholder={
-                  c.reasonRequired
-                    ? "e.g. The video contains copyrighted music. Replace it and contact support."
-                    : "e.g. Reviewed: the music was replaced."
-                }
-                autoFocus
-              />
-            </Field>
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" size="sm" onClick={onClose}>
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                variant={c.danger ? "danger" : "primary"}
-                size="sm"
-                loading={run.isPending}
-                disabled={c.reasonRequired && !reason.trim()}
-              >
-                {c.label}
-              </Button>
-            </div>
-          </form>
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
+    <ModerationButtons
+      status={r.status}
+      locked={r.moderation.locked}
+      noun="reward"
+      subtitle={`${r.name} · ${r.collection.artist.name}`}
+      run={(action, reason) => run.mutateAsync({ action, reason })}
+    />
   );
 }
 

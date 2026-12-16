@@ -67,6 +67,15 @@ const ROLE_GRANTS: Record<string, string[]> = {
   // with `buyer-profile:read:global` when the catalog actually grants
   // `masked-partial`, and that substitution is precisely what stopped these
   // assertions from catching a parser that dropped every masked scope.
+  // role-catalog.ts — HitBox Content Manager.
+  HITBOX_CONTENT_MANAGER: [
+    "content-unlock:manage:global",
+    "assets-documents-upload:manage:global",
+    "age-specific-flag:read:masked",
+    "general-location:read:masked",
+    "collectible-instance:update:global",
+    "drop:read:global",
+  ],
   HITBOX_ORDER_MANAGER: [
     "order:manage:global",
     "order:refund:global",
@@ -332,6 +341,13 @@ function main() {
   check("system admin gets Rewards", navFor("HITBOX_SYSTEM_ADMIN").includes("/rewards"), true);
   check("brand admin does NOT get Rewards (organization scope)", brandAdminNav.includes("/rewards"), false);
   check("artist does NOT get Rewards", artistNav.includes("/rewards"), false);
+  // Drop content: GET /admin/rewards/drop-content, same grant as Rewards.
+  check("system admin gets Drop content", navFor("HITBOX_SYSTEM_ADMIN").includes("/drop-content"), true);
+  check("content manager gets Drop content", navFor("HITBOX_CONTENT_MANAGER").includes("/drop-content"), true);
+  check("content manager can open the drop page a row links to", permsFor("HITBOX_CONTENT_MANAGER").canOpen("/products/detail"), true);
+  check("brand admin does NOT get Drop content", brandAdminNav.includes("/drop-content"), false);
+  check("artist does NOT get Drop content", artistNav.includes("/drop-content"), false);
+  check("order manager does NOT get Drop content", navFor("HITBOX_ORDER_MANAGER").includes("/drop-content"), false);
   // Shipping setup: warehouses and rates are globalOnly order routes (shipping-rates.md §2).
   check("system admin gets Shipping", navFor("HITBOX_SYSTEM_ADMIN").includes("/shipping"), true);
   check("order manager gets Shipping", orderManagerNav.includes("/shipping"), true);

@@ -14,7 +14,8 @@ import { Badge, Panel, PanelHeader, Skeleton, Tooltip } from "@/components/ui/pr
 import { DataTable, Pagination, type Column } from "@/components/ui/table";
 import { FilterPicker, FilterRow, SearchInput, useListState } from "@/components/ui/filters";
 import { EmptyState, ErrorState, TableSkeleton } from "@/components/ui/states";
-import { StatusBadge, rewardContentsSummary } from "@/components/artist/collection-reward-tab";
+import { StatusBadge } from "@/components/artist/collection-reward-tab";
+import { ContentMix } from "@/components/rewards/content-mix";
 import type { AdminReward, AdminRewardFilters } from "@/lib/types";
 
 /**
@@ -115,7 +116,7 @@ function RewardsView() {
       key: "files",
       header: "Files",
       cell: (r) => (
-        <span className="text-[12px] text-[var(--text-3)]">{rewardContentsSummary(r.itemCounts) || "No files"}</span>
+        <ContentMix counts={r.itemCounts} />
       ),
     },
     {

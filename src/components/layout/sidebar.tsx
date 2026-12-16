@@ -15,6 +15,7 @@ import {
   LibraryBig,
   MicVocal,
   Gift,
+  Crown,
   Package,
   Palette,
   Repeat,
@@ -79,6 +80,7 @@ const ICONS: Record<string, LucideIcon> = {
   LibraryBig,
   MicVocal,
   Gift,
+  Crown,
   Tag,
 };
 

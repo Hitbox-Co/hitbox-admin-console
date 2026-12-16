@@ -17,6 +17,7 @@ import {
   Panel,
 } from "@/components/ui/primitives";
 import { FINANCE_CURRENCIES, type FinanceCurrency, type SchedulePayoutsResult } from "@/lib/types";
+import { pastQuarters } from "@/lib/earnings";
 
 /**
  * The threshold sweep, with the dry run made unavoidable.
@@ -34,6 +35,9 @@ import { FINANCE_CURRENCIES, type FinanceCurrency, type SchedulePayoutsResult } 
  */
 export function SchedulePayoutsDialog({ onClose }: { onClose: () => void }) {
   const schedule = useSchedulePayouts();
+  // Only quarters that have ended: a running one is 400 FINANCE_INVALID_PERIOD.
+  const [quarters] = React.useState(() => pastQuarters(Date.now(), 8));
+  const [quarter, setQuarter] = React.useState(quarters[0]);
 
   const [artistId, setArtistId] = React.useState("");
   const [organizationId, setOrganizationId] = React.useState("");
@@ -55,12 +59,13 @@ export function SchedulePayoutsDialog({ onClose }: { onClose: () => void }) {
 
   const payload = React.useMemo(
     () => ({
+      quarter,
       artistId: artistId.trim() || undefined,
       organizationId: organizationId.trim() || undefined,
       currency: currency || undefined,
       thresholdOverride: thresholdOverride.trim() || undefined,
     }),
-    [artistId, organizationId, currency, thresholdOverride]
+    [quarter, artistId, organizationId, currency, thresholdOverride]
   );
 
   const filterKey = JSON.stringify(payload);
@@ -81,15 +86,15 @@ export function SchedulePayoutsDialog({ onClose }: { onClose: () => void }) {
           }
           toast.success(
             result.scheduled.length
-              ? `Scheduled ${result.scheduled.length} ${result.scheduled.length === 1 ? "batch" : "batches"}.`
-              : "Nothing was eligible — no batch was created."
+              ? `Created ${result.scheduled.length} ${result.scheduled.length === 1 ? "payout" : "payouts"} for ${result.period?.label ?? quarter}. They wait for approval.`
+              : "Nothing was eligible — no payout was created."
           );
           onClose();
         },
         onError: (err) =>
-          toast.error(
-            err instanceof ApiError ? err.friendly : "Could not run the sweep."
-          ),
+          toast.error(err instanceof ApiError ? err.friendly : "Could not run the payout.", {
+            description: err instanceof ApiError ? err.code : undefined,
+          }),
       }
     );
   };
@@ -102,11 +107,13 @@ export function SchedulePayoutsDialog({ onClose }: { onClose: () => void }) {
           <div className="flex items-start justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3.5">
             <div className="min-w-0">
               <Dialog.Title className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--text-1)]">
-                Run a payout sweep
+                Run a quarter&rsquo;s payouts
               </Dialog.Title>
               <Dialog.Description className="mt-0.5 text-[12px] leading-relaxed text-[var(--text-3)]">
-                Batches every payee whose accrued balance has reached their own
-                threshold. Leave the filters empty to sweep everyone.
+                The server does this itself in the first week of each quarter. Pays
+                sales whose 30-day return window closed by the quarter&rsquo;s end, net of
+                returns and late-return deductions, for every payee at their own
+                threshold. A payee already scheduled for the quarter is skipped.
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -118,6 +125,22 @@ export function SchedulePayoutsDialog({ onClose }: { onClose: () => void }) {
 
           <div className="flex-1 space-y-3.5 overflow-y-auto px-4 py-4">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <Field label="Quarter" htmlFor="sweep-quarter" hint="Calendar quarters (UTC) that have ended.">
+                <select
+                  id="sweep-quarter"
+                  value={quarter}
+                  onChange={(e) => setQuarter(e.target.value)}
+                  className="h-8 w-full rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-2)] px-2 font-mono text-[13px] text-[var(--text-1)] transition-colors hover:border-[var(--hairline-strong)]"
+                >
+                  {quarters.map((q, i) => (
+                    <option key={q} value={q}>
+                      {q}
+                      {i === 0 ? " (last ended)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <div className="hidden sm:block" />
               <Field label="Artist" htmlFor="sweep-artist" hint="Optional — only this artist's balance.">
                 <ArtistPicker
                   id="sweep-artist"
@@ -190,8 +213,7 @@ export function SchedulePayoutsDialog({ onClose }: { onClose: () => void }) {
                 onClick={() => run(false)}
               >
                 <Play className="h-3.5 w-3.5" />
-                Schedule {current.scheduled.length}{" "}
-                {current.scheduled.length === 1 ? "batch" : "batches"}
+                Create payouts ({current.scheduled.length})
               </Button>
             ) : (
               <p className="text-[11px] text-[var(--text-3)]">
@@ -221,7 +243,9 @@ function Preview({ result }: { result: SchedulePayoutsResult }) {
           </Badge>
         ) : null}
         <span className="ml-auto text-[11px] text-[var(--text-3)]">
-          {total === 0 ? "No payee had a positive balance" : "Dry run — nothing written"}
+          {/* `end` is exclusive (the next quarter's first instant), so the label says it best. */}
+          {result.period ? `${result.period.label} (UTC) · ` : ""}
+          {total === 0 ? "No payee had anything to pay" : "Preview — nothing written"}
         </span>
       </div>
 

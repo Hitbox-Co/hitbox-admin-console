@@ -166,7 +166,7 @@ export class ApiError extends Error {
       /* Drop content — regular and SKU-exclusive tiers. */
       case "DROP_CONTENT_UNIT_CLAIMED":
         // The server's message names the units ("Unit #7 is already claimed…").
-        return this.message || "A unit here is already claimed or owned, so its exclusive content is settled. Nothing was saved.";
+        return this.message || "A unit here can't be assigned to this tier. Nothing was saved.";
       case "DROP_CONTENT_UNIT_NOT_IN_DROP":
         return "A selected unit isn't part of this drop. Reload and try again.";
       case "DROP_CONTENT_NOT_EXCLUSIVE":
@@ -178,9 +178,9 @@ export class ApiError extends Error {
       case "DROP_CONTENT_SERIALS_INVALID":
         return "That serial list isn't allowed — a tier needs at least one unit, at most 1,000, each within the drop's supply.";
       case "DROP_CONTENT_REGULAR_EXISTS":
-        return "This drop already has regular content. Edit (or restore) that one instead.";
+        return "This drop already has regular content.";
       case "DROP_CONTENT_TOO_MANY_TIERS":
-        return "A drop can have at most 10 exclusive tiers, removed ones included. Restore and reuse one instead.";
+        return "You can have up to 10. Restore and reuse a removed one.";
       case "DROP_CONTENT_NOT_FOUND":
         return "That tier no longer exists on this drop.";
       case "ARTIST_DROP_NOT_FOUND":
@@ -222,7 +222,14 @@ export class ApiError extends Error {
       case "SKUS_FILTER_FORBIDDEN":
         return "You may not filter by those columns — filtering one is a read of it.";
       case "SKUS_UPDATE_FORBIDDEN":
-        return "Your grants do not cover every field in that change, so none of it was applied.";
+        return (
+          this.message ||
+          "Your grants do not cover every field in that change, so none of it was applied."
+        );
+      case "SKUS_FILTER_NOT_ALLOWED":
+        return this.message || "That filter is not available to you.";
+      case "PRODUCTS_FILTER_NOT_ALLOWED":
+        return this.message || "That filter is not available to you.";
       case "SKUS_NO_CHANGES":
         return "That names no editable field.";
       case "SKUS_VARIANT_MISMATCH":
@@ -372,7 +379,7 @@ export class ApiError extends Error {
       case "ARTIST_SLUG_TAKEN":
         return "Another artist already uses that handle.";
       case "ARTIST_PROFILE_LOCKED":
-        return "HitBox has archived or deactivated this profile, so it can't be edited. Contact support.";
+        return "Your profile is locked. Contact HitBox support.";
 
       /* Artist administration (artist-admin-api.md §11). */
       case "ARTIST_NOT_FOUND":
@@ -404,13 +411,13 @@ export class ApiError extends Error {
       /* Collection rewards (content/collection-rewards.md §7) — the server's
          message is shown as returned; these are fallbacks for an empty one. */
       case "CONTENT_REWARD_FILE_TYPE":
-        return this.message || "That file type or size isn't allowed for a reward.";
+        return this.message || "Only video, audio, GIF or image files, within the size limit.";
       case "CONTENT_REWARD_FILE_INVALID":
         return this.message || "That file can't be used — it isn't uploaded yet, was removed, or failed the virus scan.";
       case "CONTENT_REWARD_TOO_MANY_ITEMS":
-        return this.message || "A reward can hold at most 20 files.";
+        return this.message || "20 files maximum.";
       case "CONTENT_REWARD_FILE_DUPLICATE":
-        return this.message || "That file is already in the reward.";
+        return this.message || "Already in here.";
       case "CONTENT_REWARD_ORDER_MISMATCH":
         return this.message || "The files changed in another tab. The list was refreshed — try again.";
       case "CONTENT_REWARD_NOT_FOUND":
@@ -420,7 +427,7 @@ export class ApiError extends Error {
       case "CONTENT_REWARD_STATE_UNCHANGED":
         return this.message || "Nothing to change — the reward is already in that state.";
       case "CONTENT_REWARD_NOT_MODERATED":
-        return this.message || "The artist did this themselves, so it's theirs to undo.";
+        return "The artist did this themselves, so only they can undo it.";
       case "CONTENT_REWARD_MODERATION_LOCKED":
         return this.message || "HitBox has locked this reward. Contact support to have it switched back on.";
       case "CONTENT_REWARD_ARCHIVED":
@@ -570,6 +577,9 @@ export class ApiError extends Error {
         // The server names the offending total, which is the whole point of
         // the refusal — a 105% split is a typo worth seeing in full.
         return this.message;
+      case "FINANCE_INVALID_PERIOD":
+        // A quarter that hasn't ended can't be paid yet.
+        return this.message || "That quarter hasn't ended yet. Pick a quarter that is over.";
       case "FINANCE_IMMUTABLE":
         return "Ledger rows are never edited. Post an adjustment against this instead.";
       case "FINANCE_INVALID_TRANSITION":
@@ -622,6 +632,9 @@ export class ApiError extends Error {
         return "This person already holds that role at that scope.";
       case "ACCESS_CONTROL_MISSING_ORG_SCOPE":
         return "This role is organization-scoped — choose an organization.";
+      case "ACCESS_CONTROL_SCOPE_NOT_ALLOWED":
+        // The server names the role and scope ("ARTIST cannot be assigned at GLOBAL scope.").
+        return this.message || "This role cannot be held at that scope.";
       case "ACCESS_CONTROL_ROLE_NOT_FOUND":
         return "That role no longer exists, or has been deactivated.";
 

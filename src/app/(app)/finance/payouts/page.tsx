@@ -13,6 +13,10 @@ import { EmptyState, ErrorState, TableSkeleton } from "@/components/ui/states";
 import { PayoutDrawer } from "@/components/finance/payout-drawer";
 import { SchedulePayoutsDialog } from "@/components/finance/schedule-payouts-dialog";
 import { FINANCE_CURRENCIES, type Payout } from "@/lib/types";
+import { FilterPicker } from "@/components/ui/filters";
+import { PanelHeader } from "@/components/ui/primitives";
+import { ArtistEarningsNote, ArtistPayoutsPanel } from "@/components/finance/artist-earnings";
+import { periodOf, periodsIn, waitingByPeriod } from "@/lib/earnings";
 
 const STATUSES = ["SCHEDULED", "APPROVED", "PAID", "FAILED", "CANCELLED"];
 
@@ -27,6 +31,26 @@ const STATUSES = ["SCHEDULED", "APPROVED", "PAID", "FAILED", "CANCELLED"];
  */
 export default function PayoutsPage() {
   const perms = usePermissions();
+  // Payout rows look the same to an artist and to staff, so the scope decides
+  // here: an own-scope reader sees only their own batches, artist-style.
+  if (perms.financeScope() === "own") return <ArtistPayouts />;
+  return <StaffPayouts />;
+}
+
+function ArtistPayouts() {
+  usePageChrome({ title: "Payouts", description: "One payout per quarter." });
+  return (
+    <div className="space-y-4">
+      <Panel className="px-4 py-3">
+        <ArtistEarningsNote />
+      </Panel>
+      <ArtistPayoutsPanel />
+    </div>
+  );
+}
+
+function StaffPayouts() {
+  const perms = usePermissions();
   const list = useListState<{ status?: string; currency?: string }>({
     status: undefined,
     currency: undefined,
@@ -36,12 +60,20 @@ export default function PayoutsPage() {
   const [scheduling, setScheduling] = React.useState(false);
   const prefetch = usePrefetchPayout();
   const query = usePayouts(list.params);
+  // The quarter filter narrows the loaded page: GET /payouts has no period filter.
+  const [period, setPeriod] = React.useState<string | undefined>(undefined);
+  // Batches the server created that wait for a person to approve them.
+  const waiting = usePayouts({ status: "SCHEDULED", page: 1, limit: 100 });
+  const waitingPeriods = React.useMemo(() => waitingByPeriod(waiting.data?.items ?? []), [waiting.data]);
+  const items = React.useMemo(() => query.data?.items ?? [], [query.data]);
+  const periods = React.useMemo(() => periodsIn(items), [items]);
+  const rows = React.useMemo(() => (period ? items.filter((p) => periodOf(p) === period) : items), [items, period]);
 
   const canManage = perms.canManageFinance();
 
   usePageChrome({
     title: "Payouts",
-    description: "Batches of accrued royalties, from scheduled to paid.",
+    description: "Quarterly batches of royalties, from scheduled to paid.",
   });
 
   const columns = React.useMemo<Column<Payout>[]>(
@@ -59,6 +91,16 @@ export default function PayoutsPage() {
             </p>
           </div>
         ),
+      },
+      {
+        key: "quarter",
+        header: "Quarter",
+        cell: (r) =>
+          r.periodLabel ? (
+            <span className="font-mono text-[12px] text-[var(--text-1)]">{r.periodLabel}</span>
+          ) : (
+            <span className="text-[11px] text-[var(--text-3)]">Before quarterly</span>
+          ),
       },
       {
         key: "amount",
@@ -128,13 +170,43 @@ export default function PayoutsPage() {
         <PageActions>
           <Button variant="primary" size="sm" onClick={() => setScheduling(true)}>
             <Play className="h-3.5 w-3.5" />
-            Run a sweep
+            Run a quarter
           </Button>
         </PageActions>
       ) : null}
 
+      {waitingPeriods.length ? (
+        <Panel className="mb-4 overflow-hidden">
+          <PanelHeader
+            title={`${waiting.data?.total ?? 0} ${(waiting.data?.total ?? 0) === 1 ? "batch is" : "batches are"} waiting for approval`}
+            description="Created automatically in the first week of each quarter (or by a manual run). Approve, then execute once the money has moved."
+          />
+          <div className="flex flex-wrap gap-2 px-4 py-3">
+            {waitingPeriods.map(([p, n]) => (
+              <Button
+                key={p}
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  list.setFilter("status", "SCHEDULED");
+                  setPeriod(p);
+                }}
+              >
+                {p} <Badge tone="warning">{n}</Badge>
+              </Button>
+            ))}
+          </div>
+        </Panel>
+      ) : null}
+
       <Panel className="overflow-hidden">
-        <FilterRow onReset={list.reset} active={list.active}>
+        <FilterRow
+          onReset={() => {
+            list.reset();
+            setPeriod(undefined);
+          }}
+          active={list.active || !!period}
+        >
           <FilterSelect
             label="Status"
             value={list.filters.status}
@@ -149,6 +221,13 @@ export default function PayoutsPage() {
             options={[...FINANCE_CURRENCIES]}
             allLabel="Any"
           />
+          <FilterPicker
+            label="Quarter"
+            value={period}
+            onChange={setPeriod}
+            options={[...new Set([...(period ? [period] : []), ...periods])].map((p) => ({ value: p, label: p }))}
+            allLabel="All on this page"
+          />
         </FilterRow>
 
         {query.isLoading ? (
@@ -159,7 +238,7 @@ export default function PayoutsPage() {
           <>
             <DataTable
               columns={columns}
-              rows={query.data?.items ?? []}
+              rows={rows}
               getRowKey={(r) => r.id}
               onRowClick={(r) => setOpenId(r.id)}
               onRowIntent={(r) => prefetch(r.id)}
@@ -170,8 +249,8 @@ export default function PayoutsPage() {
                   title="No payout batches yet"
                   description={
                     canManage
-                      ? "A sweep batches every payee whose accrued balance has reached their own threshold. Run one as a dry run first to see what it would do."
-                      : "Batches appear here once finance runs a payout sweep."
+                      ? "The server creates each quarter's batches in its first week. Run a quarter by hand to preview or create them now."
+                      : "Batches appear here once a quarter's payouts are created."
                   }
                 />
               }

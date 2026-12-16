@@ -8,6 +8,7 @@ import { ApiError } from "@/lib/api/client";
 import { useBatchUpdateSkus } from "@/lib/api/hooks";
 import { formatNumber, humanize } from "@/lib/format";
 import { usePermissions } from "@/components/layout/authz-provider";
+import { showClaimUi } from "@/lib/claim-visibility";
 import {
   Badge,
   Button,
@@ -58,6 +59,7 @@ type Tri = "" | "true" | "false";
 export function BatchEditDrawer({
   skuIds,
   productId,
+  rowsShowClaim,
   onClose,
   onApplied,
 }: {
@@ -69,11 +71,19 @@ export function BatchEditDrawer({
    * editing through the nested form and is confined to that drop.
    */
   productId?: string;
+  /**
+   * Whether the caller's unit rows carry claim status. `flagged` moves claim
+   * status, so it is refused (403 SKUS_UPDATE_FORBIDDEN) for a caller who may
+   * not see it — an artist. Pass what the loaded rows showed; omitted, the
+   * caller's permission shape decides.
+   */
+  rowsShowClaim?: boolean;
   onClose: () => void;
   onApplied: () => void;
 }) {
   const perms = usePermissions();
   const batch = useBatchUpdateSkus();
+  const canFlag = showClaimUi(perms, rowsShowClaim);
 
   const canEditUnits = perms.can("collectible-instance", "manage");
   /* The tag block is a separate grant. A Drop Manager can archive half an
@@ -98,11 +108,11 @@ export function BatchEditDrawer({
     if (archived) c.archived = archived === "true";
     if (resaleBlocked) c.resaleBlocked = resaleBlocked === "true";
     if (resaleReason.trim()) c.resaleBlockedReason = resaleReason.trim();
-    if (flagged) c.flagged = flagged === "true";
+    if (flagged && canFlag) c.flagged = flagged === "true";
     if (tamperStatus.trim()) c.tamperStatus = tamperStatus.trim();
     if (tagState) c.tagLifecycleState = tagState;
     return c;
-  }, [isActive, archived, resaleBlocked, resaleReason, flagged, tamperStatus, tagState]);
+  }, [isActive, archived, resaleBlocked, resaleReason, flagged, canFlag, tamperStatus, tagState]);
 
   const touched = Object.keys(changes).length > 0;
   const needsReason = reasonRequired(changes);
@@ -233,14 +243,16 @@ export function BatchEditDrawer({
               </Field>
             ) : null}
 
-            <TriField
-              label="Investigation freeze"
-              value={flagged}
-              onChange={setFlagged}
-              trueLabel="Flagged"
-              falseLabel="Cleared"
-              hint="The only way claimed status moves here. Unflagging derives the state from ownership rather than restoring a previous value nothing recorded — with an owner, claimed; without, unclaimed."
-            />
+            {canFlag ? (
+              <TriField
+                label="Investigation freeze"
+                value={flagged}
+                onChange={setFlagged}
+                trueLabel="Flagged"
+                falseLabel="Cleared"
+                hint="The only way claimed status moves here. Unflagging derives the state from ownership rather than restoring a previous value nothing recorded — with an owner, claimed; without, unclaimed."
+              />
+            ) : null}
 
             <Field
               label="Tamper note"

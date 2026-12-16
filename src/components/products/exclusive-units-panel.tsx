@@ -107,19 +107,25 @@ export function ExclusiveUnitsPanel({
             const blocked = ((err.details as { units?: DropContentClaimedUnit[] })?.units ?? []).sort(
               (a, b) => a.serialNumber - b.serialNumber
             );
+            // claimedStatus/owned/skuId are omitted when the caller may not
+            // see claim status — then the server's own message stands as is.
+            const detailed = blocked.some((u) => u.claimedStatus !== undefined);
             setRefused({
-              title: "Some units are already claimed or owned — nothing was saved",
-              lines: blocked.map(
-                (u) =>
-                  `${serialLabel(u.serialNumber, totalSupply)}: ${humanize(u.claimedStatus).toLowerCase()}${
-                    u.owned ? ", owned" : ""
-                  }`
+              title: detailed
+                ? "Some units are already claimed or owned — nothing was saved"
+                : err.friendly,
+              lines: blocked.map((u) =>
+                u.claimedStatus !== undefined
+                  ? `${serialLabel(u.serialNumber, totalSupply)}: ${humanize(u.claimedStatus).toLowerCase()}${
+                      u.owned ? ", owned" : ""
+                    }`
+                  : serialLabel(u.serialNumber, totalSupply)
               ),
             });
             // The table has been refreshed; drop the ones that can no longer change.
             setSelected((s) => {
               const next = new Set(s);
-              for (const u of blocked) next.delete(u.skuId);
+              for (const u of blocked) if (u.skuId) next.delete(u.skuId);
               return next;
             });
           } else if (err.code === "DROP_CONTENT_UNIT_NOT_IN_DROP") {

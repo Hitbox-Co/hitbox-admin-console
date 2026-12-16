@@ -175,6 +175,9 @@ import type {
   VendorInput,
   VendorAllotmentInput,
   AdminDropContent,
+  AdminDropContentFilters,
+  AdminDropContentRow,
+  AdminDropTier,
   AdminDropUnit,
   AdminDropUnitFilters,
   ArtistDropContent,
@@ -588,7 +591,11 @@ export function useAssignRole(userId: string) {
       roleId: string;
       scopeType?: ScopeType;
       organizationId?: string | null;
-    }) => api.post<unknown>(`admin/authz/users/${userId}/roles`, payload),
+    }) =>
+      api
+        .post<unknown>(`admin/authz/users/${userId}/roles`, payload)
+        // The stored scope, which the server may have corrected.
+        .then(unwrap<RoleAssignment>),
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["authz", "user-roles", userId] });
       qc.invalidateQueries({ queryKey: ["authz", "team"] });
@@ -4509,11 +4516,26 @@ export function useModerateReward(rewardId: string) {
 const dropContentKey = (dropId: string) => ["artist-drop-content", dropId] as const;
 const dropContentBase = (dropId: string) => `artist/drops/${dropId}/content`;
 
+/**
+ * Re-read a minute before the shortest signed link runs out (they're valid
+ * for `expiresIn` seconds, an hour). Never kept once nobody shows it.
+ */
+function signedLinkRefresh(items: { expiresIn?: number }[]): number {
+  const ttl = Math.min(...items.map((i) => i.expiresIn || 3600), 3600);
+  return Math.max(60, ttl - 60) * 1000;
+}
+
 export function useArtistDropContent(dropId: string | undefined) {
   return useQuery({
-    ...baseOptions,
     queryKey: dropContentKey(dropId ?? ""),
     enabled: Boolean(dropId),
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchInterval: (q) => {
+      const d = q.state.data as ArtistDropContent | undefined;
+      return signedLinkRefresh([...(d?.regular?.items ?? []), ...(d?.exclusive ?? []).flatMap((t) => t.items)]);
+    },
     queryFn: () => api.get<unknown>(dropContentBase(dropId!)).then(unwrap<ArtistDropContent>),
   });
 }
@@ -4522,7 +4544,9 @@ function useDropContentWrite<V>(dropId: string, request: (vars: V) => Promise<un
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (vars: V) => request(vars).then(unwrap<DropContentTier>),
-    onSuccess: () => qc.invalidateQueries({ queryKey: dropContentKey(dropId) }),
+    // On failure too: a 409 (regular exists, locked, archived) means the
+    // screen is behind the server.
+    onSettled: () => qc.invalidateQueries({ queryKey: dropContentKey(dropId) }),
   });
 }
 
@@ -4553,11 +4577,29 @@ export function useRestoreDropContentTier(dropId: string) {
   );
 }
 
-/** The shared file UI, pointed at one tier. */
+/**
+ * The shared file UI, pointed at one tier. Each file write answers with the
+ * updated tier: it goes straight into the drop's content so the new file
+ * shows at once, then the drop is re-read to pick up anything else.
+ */
 export function dropTierFilesTarget(dropId: string, bundleId: string): RewardFilesTarget {
   return {
     base: `${dropContentBase(dropId)}/${bundleId}`,
-    settle: (qc) => void qc.invalidateQueries({ queryKey: dropContentKey(dropId) }),
+    settle: (qc, data) => {
+      const tier = data as DropContentTier | undefined;
+      if (tier && typeof tier === "object" && tier.id === bundleId && Array.isArray(tier.items)) {
+        qc.setQueryData<ArtistDropContent>(dropContentKey(dropId), (prev) =>
+          prev
+            ? {
+                ...prev,
+                regular: prev.regular?.id === tier.id ? tier : prev.regular,
+                exclusive: prev.exclusive.map((t) => (t.id === tier.id ? tier : t)),
+              }
+            : prev
+        );
+      }
+      void qc.invalidateQueries({ queryKey: dropContentKey(dropId), refetchType: "all" });
+    },
   };
 }
 
@@ -4570,13 +4612,61 @@ export function dropTierFilesTarget(dropId: string, bundleId: string): RewardFil
 
 const adminDropContentBase = (dropId: string) => `admin/rewards/drops/${dropId}`;
 
+/** Every tier of a drop with its files — signed links, so never cached and re-read before they expire. */
 export function useAdminDropContent(dropId: string | undefined, enabled = true) {
   return useQuery({
-    ...baseOptions,
     queryKey: ["admin-drop-content", dropId],
     enabled: Boolean(dropId) && enabled,
+    staleTime: 0,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchInterval: (q) =>
+      signedLinkRefresh(((q.state.data as AdminDropContent | undefined)?.tiers ?? []).flatMap((t) => t.items)),
     queryFn: () =>
       api.get<unknown>(`${adminDropContentBase(dropId!)}/content`).then(unwrap<AdminDropContent>),
+  });
+}
+
+/** GET /admin/rewards/drop-content — every drop's content, platform-wide. No file links. */
+export function useAdminDropContentList(params: AdminDropContentFilters) {
+  return useQuery({
+    ...baseOptions,
+    queryKey: ["admin-drop-content-list", params],
+    placeholderData: (prev) => prev,
+    queryFn: () =>
+      api.get<Paginated<AdminDropContentRow>>("admin/rewards/drop-content", { ...params }),
+  });
+}
+
+/** switch-off / remove need a reason (the artist sees it); switch-on / restore take one optionally. */
+export function useModerateDropTier(dropId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      bundleId,
+      action,
+      reason,
+    }: {
+      bundleId: string;
+      action: RewardModerationAction;
+      reason?: string;
+    }) =>
+      api
+        .post<unknown>(
+          `${adminDropContentBase(dropId)}/content/${bundleId}/${action}`,
+          reason ? { reason } : {}
+        )
+        .then(unwrap<AdminDropTier>),
+    onSuccess: (view) =>
+      qc.setQueryData<AdminDropContent>(["admin-drop-content", dropId], (prev) =>
+        prev ? { ...prev, tiers: prev.tiers.map((t) => (t.bundleId === view.bundleId ? view : t)) } : prev
+      ),
+    // A 409 STATE_UNCHANGED / NOT_ARCHIVED means the screen is behind: re-read.
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ["admin-drop-content", dropId] });
+      qc.invalidateQueries({ queryKey: ["admin-drop-content-list"] });
+      qc.invalidateQueries({ queryKey: ["audit-trail"] });
+    },
   });
 }
 
