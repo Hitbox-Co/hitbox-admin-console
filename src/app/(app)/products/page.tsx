@@ -109,6 +109,9 @@ function ProductsView() {
    * a read-only list of their own drops — they review a drop from Approvals.
    */
   const canOpenDetail = perms.canOpenDropPage();
+  // An artist can't open the staff drop page; their row opens the drop's
+  // content page instead (regular and exclusive content).
+  const canOpenContent = !canOpenDetail && perms.canOpen("/artist/drops");
   const orgs = useAdminOrganizations(canOpenDetail);
   const artists = useAdminArtists(brandId, canOpenDetail);
 
@@ -149,7 +152,9 @@ function ProductsView() {
   usePageChrome({
     title: "Drops",
     description:
-      "Every drop in your scope, across all nine lifecycle states. Open one for its units and sales.",
+      canOpenContent
+        ? "Your drops, across every lifecycle state. Open one to add regular or exclusive content."
+        : "Every drop in your scope, across all nine lifecycle states. Open one for its units and sales.",
   });
 
   /*
@@ -358,7 +363,13 @@ function ProductsView() {
               columns={columns}
               rows={rows}
               getRowKey={(r) => r.id}
-              onRowClick={canOpenDetail ? (r) => openDrop(r.id) : undefined}
+              onRowClick={
+                canOpenDetail
+                  ? (r) => openDrop(r.id)
+                  : canOpenContent
+                    ? (r) => router.push(`/artist/drops/${r.id}`)
+                    : undefined
+              }
               // Mirrors the detail page's own first-page params — a prefetch
               // under any other key is a request the page will never read.
               onRowIntent={

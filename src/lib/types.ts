@@ -4420,17 +4420,71 @@ export interface DropContentClaimedUnit {
   owned?: boolean;
 }
 
+/**
+ * One drop content tier as HitBox staff see it — the files included, for
+ * review. GET /admin/rewards/drops/:dropId/content[/:bundleId], and what each
+ * moderation action answers with.
+ */
+export interface AdminDropTier {
+  bundleId: string;
+  publicCode: string | null;
+  name: string;
+  description: string | null;
+  tier: DropContentTierKind;
+  status: CollectionRewardStatus;
+  isActive: boolean;
+  removed: boolean;
+  archivedAt: string | null;
+  /** EXCLUSIVE: ascending. REGULAR: []. */
+  serialNumbers: number[];
+  /** Signed links, valid for `expiresIn` seconds. Never stored. */
+  items: CollectionRewardItem[];
+  itemCounts: Record<RewardItemKind, number>;
+  itemTotal: number;
+  /** Buyers who own a unit that opens it. Staff only — never shown to an artist. */
+  holders: number;
+  /** Buyers who have opened it at least once. */
+  openedBy: number;
+  moderation: RewardModeration;
+  createdAt: string;
+  updatedAt: string;
+  auditTrail: { resourceType: string; resourceId: string };
+}
+
 /** GET /admin/rewards/drops/:dropId/content. */
 export interface AdminDropContent {
-  drop: { id: string; name: string; totalSupply: number };
-  tiers: {
-    bundleId: string;
-    name: string;
-    tier: DropContentTierKind;
-    isActive: boolean;
-    removed: boolean;
-    serialNumbers: number[];
-  }[];
+  drop: { id: string; publicCode?: string | null; name: string; totalSupply: number };
+  tiers: AdminDropTier[];
+}
+
+/** GET /admin/rewards/drop-content — one row. No file links. */
+export interface AdminDropContentRow {
+  bundleId: string;
+  publicCode: string | null;
+  name: string;
+  tier: DropContentTierKind;
+  status: CollectionRewardStatus;
+  serialNumbers: number[];
+  itemCounts: Record<RewardItemKind, number>;
+  itemTotal: number;
+  moderation: RewardModeration;
+  drop: { id: string; publicCode: string | null; name: string; status: string; totalSupply: number };
+  artist: { id: string; name: string; slug: string } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminDropContentFilters {
+  artistId?: string;
+  dropId?: string;
+  tier?: DropContentTierKind;
+  /** LOCKED: switched off or removed by HitBox. */
+  status?: AdminRewardStatusFilter;
+  /** Tier, drop or artist name. */
+  q?: string;
+  page?: number;
+  /** ≤ 100. */
+  limit?: number;
 }
 
 /** One minted unit in the admin exclusive-SKU picker. */

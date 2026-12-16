@@ -37,7 +37,18 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   return (
     <PageChromeContext.Provider value={value}>
-      <div className="flex h-dvh overflow-hidden">
+      {/*
+        overflow-clip, not overflow-hidden: a hidden box can still be scrolled
+        by the browser (focusing a field, scrollIntoView), which slid the
+        whole frame — sidebar included — off screen. A clipped one can't.
+
+        `relative` (here and on <main>) makes the frame the containing block
+        for absolutely positioned descendants — `sr-only` labels, hidden file
+        inputs. Without one they are placed against the page itself, at their
+        spot in the scrolled content, and stretch the document past the
+        window: the page then scrolls behind the frame.
+      */}
+      <div className="relative flex h-dvh overflow-clip">
         <div className="hidden lg:block">
           <Sidebar />
         </div>
@@ -65,14 +76,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </Dialog.Portal>
         </Dialog.Root>
 
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
           <Topbar
             title={chrome.title}
             description={chrome.description}
             actionsSlotRef={setActionsSlot}
             onOpenSidebar={() => setMobileOpen(true)}
           />
-          <main className="flex-1 overflow-y-auto">
+          <main className="relative min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
             <div className="mx-auto w-full max-w-[1440px] px-4 py-5 sm:px-6 sm:py-6">
               {children}
             </div>

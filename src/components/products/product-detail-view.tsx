@@ -42,6 +42,7 @@ import { DropTypeBadge } from "./variant-bits";
 import { SkuUnitsPanel } from "./sku-units-panel";
 import { RewardPointsBadge, RewardPointsPanel } from "./reward-points";
 import { ExclusiveUnitsPanel } from "./exclusive-units-panel";
+import { DropContentReview } from "@/components/rewards/drop-content-review";
 import { isChipBearingDrop, type AdminProductDetail, type ProductSkuUnit } from "@/lib/types";
 
 /**
@@ -196,6 +197,8 @@ export function ProductDetailView({ productId }: { productId: string }) {
           )}
 
           {/* HitBox picking which SKUs open an exclusive tier — content-unlock:manage:global. */}
+          {/* The drop's content: review, moderation, exclusive units — content-unlock:manage:global. */}
+          {canPickExclusive ? <DropContentReview dropId={productId} /> : null}
           {canPickExclusive ? (
             <ExclusiveUnitsPanel
               productId={productId}

@@ -853,10 +853,12 @@ function ItemRow({
 export function Preview({ item: it }: { item: CollectionRewardItem }) {
   const box = "w-full shrink-0 overflow-hidden rounded-[10px] bg-[var(--surface-3)] sm:w-[220px]";
   if (!it.url) {
+    // Deleted from storage, or failed the virus scan: no link is issued.
     const Icon = KIND_ICON[it.kind];
     return (
-      <div className={cn(box, "flex h-[124px] items-center justify-center text-[var(--text-3)]")}>
+      <div className={cn(box, "flex h-[124px] flex-col items-center justify-center gap-1.5 text-[var(--text-3)]")}>
         <Icon className="h-6 w-6" />
+        <span className="text-[11.5px]">File unavailable</span>
       </div>
     );
   }

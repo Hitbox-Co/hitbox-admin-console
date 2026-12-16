@@ -14,7 +14,6 @@ import {
   ShieldAlert,
   Sparkles,
   Trash2,
-  Users,
 } from "lucide-react";
 import { ApiError } from "@/lib/api/client";
 import {
@@ -28,7 +27,8 @@ import {
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { describeSerials, formatSerials, parseSerials, serialDiff, serialLabel } from "@/lib/serials";
 import { usePageChrome } from "@/components/layout/app-shell";
-import { Badge, Button, Field, Input, Panel, Skeleton, Textarea } from "@/components/ui/primitives";
+import { Badge, Button, Field, Input, Panel, Skeleton, Textarea, Tooltip } from "@/components/ui/primitives";
+import { useCollectionsLocked } from "@/components/artist/my-collections";
 import { ErrorState } from "@/components/ui/states";
 import { ConfirmDialog } from "@/components/packing/packing-ui";
 import {
@@ -66,6 +66,9 @@ type Limits = ArtistDropContent["limits"];
 export function ArtistDropContentView({ dropId }: { dropId: string }) {
   const q = useArtistDropContent(dropId);
   const [creating, setCreating] = React.useState<DropContentTierKind | null>(null);
+  // HitBox archived or deactivated the profile: everything is read-only
+  // (writes would answer 403 ARTIST_PROFILE_LOCKED).
+  const readOnly = useCollectionsLocked();
 
   usePageChrome({
     title: q.data ? `${q.data.drop.name} — content` : "Drop content",
@@ -93,12 +96,18 @@ export function ArtistDropContentView({ dropId }: { dropId: string }) {
 
   return (
     <div className="space-y-6">
+      {readOnly ? (
+        <div role="alert" className="flex items-start gap-2.5 rounded-xl border border-[var(--warning)] bg-[var(--warning-dim)] px-4 py-3 text-[12.5px] text-[var(--text-1)]">
+          <Lock className="mt-0.5 h-4 w-4 shrink-0 text-[var(--warning)]" aria-hidden />
+          Your profile is locked. Contact HitBox support.
+        </div>
+      ) : null}
+
       <p className="flex items-start gap-2 rounded-xl border border-[var(--hairline)] bg-[var(--surface-1)] px-4 py-3 text-[12.5px] leading-relaxed text-[var(--text-2)]">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-3)]" aria-hidden />
         <span>
           {drop.name} has {formatNumber(drop.totalSupply)} units. Regular content opens for the owner of
-          any unit; exclusive content opens only for the units you list, on top of the regular. An owner
-          is whoever owns the unit now and has tapped it — resales move access and refunds end it.
+          any unit; exclusive content opens only for the units you list, on top of the regular.
         </span>
       </p>
 
@@ -109,15 +118,19 @@ export function ArtistDropContentView({ dropId }: { dropId: string }) {
           hint="One per drop — every owner opens it."
         />
         {regular ? (
-          <TierCard tier={regular} drop={drop} limits={limits} />
+          <TierCard tier={regular} drop={drop} limits={limits} readOnly={readOnly} />
+        ) : readOnly ? (
+          <p className="text-[12.5px] text-[var(--text-3)]">No regular content.</p>
         ) : creating === "REGULAR" ? (
           <Panel className="overflow-hidden">
             <TierForm kind="REGULAR" drop={drop} limits={limits} onDone={() => setCreating(null)} />
           </Panel>
         ) : (
           <EmptyTier
-            title="No regular content yet"
-            body="Add a making-of video, a track or a poster every owner of this drop can open."
+            disabled={creating === "EXCLUSIVE"}
+            disabledHint="Finish or cancel the exclusive content you're creating first."
+            title="Add content every owner gets"
+            body="A making-of video, a track or a poster that the owner of any unit of this drop can open."
             action="Add regular content"
             onAction={() => setCreating("REGULAR")}
           />
@@ -130,16 +143,30 @@ export function ArtistDropContentView({ dropId }: { dropId: string }) {
           title="Exclusive content"
           hint={`Only owners of the units you list open it · ${exclusive.length} of ${limits.maxExclusiveTiers} tiers used (removed ones count)`}
           action={
-            creating !== "EXCLUSIVE" ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={exclusiveFull}
-                title={exclusiveFull ? "10 tiers already — restore and reuse a removed one" : undefined}
-                onClick={() => setCreating("EXCLUSIVE")}
-              >
-                <Plus className="h-3.5 w-3.5" /> New exclusive tier
-              </Button>
+            creating !== "EXCLUSIVE" && !readOnly ? (
+              exclusiveFull ? (
+                <Tooltip
+                  content={`You can have up to ${limits.maxExclusiveTiers}. Restore and reuse a removed one.`}
+                >
+                  <span>
+                    <Button variant="secondary" size="sm" disabled>
+                      <Plus className="h-3.5 w-3.5" /> Add exclusive content
+                    </Button>
+                  </span>
+                </Tooltip>
+              ) : creating === "REGULAR" ? (
+                <Tooltip content="Finish or cancel the regular content you're creating first.">
+                  <span>
+                    <Button variant="secondary" size="sm" disabled>
+                      <Plus className="h-3.5 w-3.5" /> Add exclusive content
+                    </Button>
+                  </span>
+                </Tooltip>
+              ) : (
+                <Button variant="secondary" size="sm" onClick={() => setCreating("EXCLUSIVE")}>
+                  <Plus className="h-3.5 w-3.5" /> Add exclusive content
+                </Button>
+              )
             ) : undefined
           }
         />
@@ -148,15 +175,19 @@ export function ArtistDropContentView({ dropId }: { dropId: string }) {
             <TierForm kind="EXCLUSIVE" drop={drop} limits={limits} onDone={() => setCreating(null)} />
           </Panel>
         ) : null}
-        {exclusive.length === 0 && creating !== "EXCLUSIVE" ? (
+        {exclusive.length === 0 && creating !== "EXCLUSIVE" && readOnly ? (
+          <p className="text-[12.5px] text-[var(--text-3)]">No exclusive content.</p>
+        ) : exclusive.length === 0 && creating !== "EXCLUSIVE" ? (
           <EmptyTier
+            disabled={creating === "REGULAR"}
+            disabledHint="Finish or cancel the regular content you're creating first."
             title="No exclusive tiers"
             body={`Give specific units something extra — e.g. ${serialLabel(1, drop.totalSupply)} comes with a signed video the rest don't get.`}
-            action="New exclusive tier"
+            action="Add exclusive content"
             onAction={() => setCreating("EXCLUSIVE")}
           />
         ) : (
-          exclusive.map((t) => <TierCard key={t.id} tier={t} drop={drop} limits={limits} />)
+          exclusive.map((t) => <TierCard key={t.id} tier={t} drop={drop} limits={limits} readOnly={readOnly} />)
         )}
       </section>
     </div>
@@ -180,19 +211,32 @@ function EmptyTier({
   body,
   action,
   onAction,
+  disabled = false,
+  disabledHint,
 }: {
   title: string;
   body: string;
   action: string;
   onAction: () => void;
+  /** Another create form is open — one at a time. */
+  disabled?: boolean;
+  disabledHint?: string;
 }) {
   return (
     <div className="rounded-2xl border border-dashed border-[var(--hairline-strong)] px-6 py-8 text-center">
       <p className="text-[13.5px] font-semibold text-[var(--text-1)]">{title}</p>
       <p className="mx-auto mt-1 max-w-[52ch] text-[12.5px] text-[var(--text-3)]">{body}</p>
-      <Button variant="primary" size="sm" className="mt-4" onClick={onAction}>
+      <Button
+        variant="primary"
+        size="sm"
+        className="mt-4"
+        onClick={onAction}
+        disabled={disabled}
+        title={disabled ? disabledHint : undefined}
+      >
         <Sparkles className="h-3.5 w-3.5" /> {action}
       </Button>
+      {disabled && disabledHint ? <p className="mt-2 text-[11.5px] text-[var(--text-3)]">{disabledHint}</p> : null}
     </div>
   );
 }
@@ -201,7 +245,17 @@ function EmptyTier({
 /* One tier                                                            */
 /* ------------------------------------------------------------------ */
 
-function TierCard({ tier: t, drop, limits }: { tier: DropContentTier; drop: Drop; limits: Limits }) {
+function TierCard({
+  tier: t,
+  drop,
+  limits,
+  readOnly,
+}: {
+  tier: DropContentTier;
+  drop: Drop;
+  limits: Limits;
+  readOnly: boolean;
+}) {
   const update = useUpdateDropContentTier(drop.id);
   const remove = useRemoveDropContentTier(drop.id);
   const restore = useRestoreDropContentTier(drop.id);
@@ -230,11 +284,11 @@ function TierCard({ tier: t, drop, limits }: { tier: DropContentTier; drop: Drop
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-[var(--danger)]" />
           <p className="text-[12.5px]">
             <span className="font-semibold text-[var(--danger)]">
-              {removed ? "Removed" : "Switched off"} by HitBox: {t.moderation?.reason ?? "no reason given"}
+              {removed ? "HitBox removed this" : "HitBox switched this off"}: {t.moderation?.reason ?? "no reason given"}
             </span>
             <span className="block text-[var(--text-2)]">
               {t.moderation?.lockedAt ? `Since ${formatDateTime(t.moderation.lockedAt)}. ` : ""}
-              Only HitBox can switch it back on.
+              Only HitBox can {removed ? "restore it" : "switch it back on"}. You can still rename it and change its files.
             </span>
           </p>
         </div>
@@ -280,24 +334,17 @@ function TierCard({ tier: t, drop, limits }: { tier: DropContentTier; drop: Drop
                 <p className="mt-1 max-w-[70ch] whitespace-pre-line text-[12.5px] text-[var(--text-2)]">{t.description}</p>
               ) : null}
               <div className="mt-3 flex flex-wrap gap-2">
-                {/* holders is omitted when the caller may not see who owns what. */}
-                {t.holders !== undefined ? (
-                  <Stat
-                    icon={Users}
-                    text={`${formatNumber(t.holders)} owner${t.holders === 1 ? "" : "s"} can open this`}
-                  />
-                ) : null}
                 <Stat icon={Eye} text={`Opened by ${formatNumber(t.openedBy)}`} />
                 {contents ? <Stat icon={Sparkles} text={contents} /> : <Stat icon={Sparkles} text="No files yet" warn />}
               </div>
             </div>
-            {!removed ? (
+            {readOnly ? null : !removed ? (
               <div className="flex flex-wrap items-center gap-2">
                 <Switch
                   checked={t.isActive}
                   onChange={toggle}
                   disabled={update.isPending || (locked && !t.isActive)}
-                  label={locked ? "Locked" : t.isActive ? "On" : "Paused"}
+                  label={locked && !t.isActive ? "Locked" : t.isActive ? "On" : "Off"}
                 />
                 <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>
                   <Pencil className="h-3.5 w-3.5" /> Edit
@@ -327,7 +374,7 @@ function TierCard({ tier: t, drop, limits }: { tier: DropContentTier; drop: Drop
         )}
       </div>
 
-      {!removed ? <RewardFiles items={t.items} target={filesTarget} editable noun="tier" /> : null}
+      {!removed ? <RewardFiles items={t.items} target={filesTarget} editable={!readOnly} noun="tier" /> : null}
 
       <ConfirmDialog
         open={removing}
@@ -379,7 +426,8 @@ function TierForm({
   const [name, setName] = React.useState(tier?.name ?? "");
   const [description, setDescription] = React.useState(tier?.description ?? "");
   const [serialText, setSerialText] = React.useState(tier ? formatSerials(tier.serialNumbers) : "");
-  const [hidden, setHidden] = React.useState(false);
+  // Off while the artist uploads; they switch it on when it's ready.
+  const [hidden, setHidden] = React.useState(true);
   const [errors, setErrors] = React.useState<{ name?: string; serials?: string }>({});
   /** The units the server refused — kept beside the field until the list changes. */
   const [claimed, setClaimed] = React.useState<DropContentClaimedUnit[]>([]);
@@ -423,7 +471,8 @@ function TierForm({
         return;
       }
       if (err instanceof ApiError && err.code === "DROP_CONTENT_REGULAR_EXISTS") {
-        toast.error("This drop already has regular content — edit that one instead.");
+        // The list is re-read on failure, so the existing tier is on screen.
+        toast.error("This drop already has regular content");
         onDone();
         return;
       }
@@ -526,20 +575,18 @@ function TierForm({
             />
           </Field>
 
+          {/* The server's message is above (field error); these are the units it named. */}
           {claimed.length > 0 ? (
-            <ul className="rounded-[8px] border border-[rgba(204,92,92,0.25)] bg-[var(--danger-dim)] px-3 py-2 text-[12px] text-[var(--danger)]">
+            <div className="flex flex-wrap gap-1.5" aria-label="Units that can't be changed">
               {claimed.map((u) => (
-                <li key={u.skuId ?? u.serialNumber}>
-                  Unit {serialLabel(u.serialNumber, drop.totalSupply)}
-                  {/* Why is only named when the server sent it; an artist gets the serial alone. */}
-                  {u.claimedStatus !== undefined
-                    ? ` is ${u.claimedStatus === "CLAIMED" ? "claimed" : u.owned ? "owned" : u.claimedStatus.toLowerCase()} — it`
-                    : ""}{" "}
-                  can&rsquo;t be {tier?.serialNumbers.includes(u.serialNumber) ? "taken off" : "added"}. Nothing
-                  was saved.
-                </li>
+                <span
+                  key={u.skuId ?? u.serialNumber}
+                  className="rounded-full border border-[var(--danger)] bg-[var(--danger-dim)] px-2 py-0.5 font-mono text-[11.5px] text-[var(--danger)]"
+                >
+                  {serialLabel(u.serialNumber, drop.totalSupply)}
+                </span>
               ))}
-            </ul>
+            </div>
           ) : null}
 
           {parsed.serials.length > 0 && !parsed.errors.length ? (
@@ -555,11 +602,6 @@ function TierForm({
             </p>
           ) : null}
 
-          <p className="flex items-start gap-1.5 text-[11.5px] leading-relaxed text-[var(--text-3)]">
-            <Lock className="mt-[2px] h-3 w-3 shrink-0" aria-hidden />
-            Units that already have a buyer can&rsquo;t be added or removed — an owner never gains or loses
-            exclusive content after buying. They can stay listed. Units not minted yet can always change.
-          </p>
         </div>
       ) : null}
 
@@ -571,7 +613,7 @@ function TierForm({
             onChange={(e) => setHidden(e.target.checked)}
             className="h-3.5 w-3.5 accent-[var(--accent)]"
           />
-          Keep it hidden while I add files
+          Keep it off while I add files — switch it on when it&rsquo;s ready
         </label>
       ) : null}
 

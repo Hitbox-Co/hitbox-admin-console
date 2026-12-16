@@ -499,6 +499,8 @@ const ROUTE_ACCESS: Record<string, (p: Permissions) => boolean> = {
   // Collection rewards: monitoring and moderation, content-unlock:manage
   // platform-wide (globalOnly server-side).
   "/rewards": (p) => p.can("content-unlock", "manage", "global"),
+  // Every drop's content tiers (GET /admin/rewards/drop-content) — same grant.
+  "/drop-content": (p) => p.can("content-unlock", "manage", "global"),
   // Monitoring of every artist's collections — globalOnly server-side, so an
   // organization-scoped Brand Admin is refused.
   "/artist-collections": (p) => p.can("brand-artist-record", "read", "global"),
@@ -712,6 +714,13 @@ export const NAV_ITEMS: NavItem[] = [
     icon: "Gift",
     group: "Artists",
     visible: (p) => p.canOpen("/rewards"),
+  },
+  {
+    href: "/drop-content",
+    label: "Drop content",
+    icon: "Crown",
+    group: "Artists",
+    visible: (p) => p.canOpen("/drop-content"),
   },
   {
     href: "/products/types",
