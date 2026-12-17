@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, Boxes } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import {
@@ -14,6 +14,8 @@ import {
   taxRateLabel,
 } from "@/lib/order-lines";
 import { usePermissions } from "@/components/layout/authz-provider";
+import { useOrderUnit } from "@/lib/api/hooks";
+import { groupOrderLines } from "@/lib/boxes";
 import { Badge, Mono, Tooltip } from "@/components/ui/primitives";
 import type { AdminOrderDetail, OrderLine, OrderPackingState } from "@/lib/types";
 
@@ -32,6 +34,24 @@ export function PricedLinesTable({ order, lines }: { order: AdminOrderDetail; li
   const fmt = (v: string) => formatCurrency(v, currency);
   const totals = lineTotals(lines);
   const showDiscount = Number(totals.discount) > 0;
+  /*
+   * Boxes (group-drops.md): part lines sharing `group.key` are drawn under
+   * one "{box} ×N" row. Each part line keeps its own money and refund state —
+   * refunds, unit assignment and packing stay per part line.
+   */
+  const rows = groupOrderLines(lines);
+  const hasBox = rows.some((r) => r.type === "box");
+  // The priced lines carry no variant; the packing state does, per line.
+  // Only asked for when a box is in the order (the packing panel reads the
+  // same query, so this is usually a cache hit).
+  const packing = useOrderUnit(hasBox ? order.id : undefined);
+  const variantOf = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const l of packing.data?.lines ?? []) {
+      if (l.lineId && l.variantLabel) map.set(l.lineId, l.variantLabel);
+    }
+    return map;
+  }, [packing.data]);
 
   return (
     <div className="overflow-x-auto">
@@ -52,14 +72,39 @@ export function PricedLinesTable({ order, lines }: { order: AdminOrderDetail; li
           </tr>
         </thead>
         <tbody className="divide-y divide-[var(--hairline)]">
-          {lines.map((l) => {
+          {rows.flatMap((row) => {
+            const groupLines = row.type === "box" ? row.lines : [row.line];
+            const header =
+              row.type === "box" ? (
+                <tr key={`box-${row.key}`} className="bg-[var(--surface-2)]">
+                  <td colSpan={7} className="px-4 py-2">
+                    <p className="flex items-center gap-1.5 font-medium text-[var(--text-1)]">
+                      <Boxes className="h-3.5 w-3.5 text-[var(--text-3)]" aria-hidden />
+                      {canOpenDrop ? (
+                        <Link href={`/products/${row.dropId}`} className="hover:underline">
+                          {row.name}
+                        </Link>
+                      ) : (
+                        row.name
+                      )}
+                      <span className="tnum font-normal text-[var(--text-3)]">×{row.quantity}</span>
+                      <span className="text-[10.5px] font-normal text-[var(--text-3)]">
+                        · box of {row.lines.length} part{row.lines.length === 1 ? "" : "s"}
+                      </span>
+                    </p>
+                  </td>
+                </tr>
+              ) : null;
+            const inBox = row.type === "box";
+            return [header, ...groupLines.map((l) => {
             const m = lineMoney(order.money, l.id);
             const refunds = refundsForLine(order.refunds, l.id);
             const refunded = Number(l.refundedAmount);
             const rate = taxRateLabel(l.taxRate);
+            const variant = inBox ? variantOf.get(l.id) : undefined;
             return (
               <tr key={l.id} className="align-top">
-                <td className="px-4 py-2.5">
+                <td className={cn("py-2.5 pr-4", inBox ? "pl-9" : "pl-4")}>
                   <p className="font-medium text-[var(--text-1)]">
                     {canOpenDrop ? (
                       <Link href={`/products/${l.product.id}`} className="hover:underline">
@@ -71,6 +116,8 @@ export function PricedLinesTable({ order, lines }: { order: AdminOrderDetail; li
                   </p>
                   <p className="flex flex-wrap items-center gap-1.5">
                     <Mono className="text-[10px]">{l.product.code}</Mono>
+                    {variant ? <span className="text-[10.5px] text-[var(--text-2)]">{variant}</span> : null}
+                    {inBox ? <span className="text-[10.5px] text-[var(--text-3)]">Price share</span> : null}
                     {lines.length > 1 ? <span className="text-[10.5px] text-[var(--text-3)]">Line {l.position}</span> : null}
                   </p>
                   <LineRefundState
@@ -100,6 +147,7 @@ export function PricedLinesTable({ order, lines }: { order: AdminOrderDetail; li
                 </td>
               </tr>
             );
+            })];
           })}
         </tbody>
         <tfoot className="border-t border-[var(--hairline-strong)] text-[12px]">

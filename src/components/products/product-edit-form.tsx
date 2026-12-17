@@ -24,6 +24,7 @@ import {
   type ProductDetailsDraft,
 } from "./product-details-fields";
 import type { AdminProductDetail, ProductInput } from "@/lib/types";
+import { isBox } from "@/lib/boxes";
 
 /**
  * Edit drop — the catalog fields only, as PATCH /admin/products/:id takes
@@ -80,15 +81,22 @@ export function ProductEditForm({ product }: { product: AdminProductDetail }) {
    */
   const initialType = product.dropType?.code ?? "";
   const [dropType, setDropType] = React.useState(initialType);
-  const variantsQuery = useProductVariants(product.id, true);
+  // A box has no drop type, variants, collection or owner of its own
+  // (PRODUCTS_NOT_FOR_GROUP): none of those are offered for one.
+  const box = isBox(product);
+  const variantsQuery = useProductVariants(product.id, true, !box);
   const variantCount = variantsQuery.data?.length ?? (product.variants ?? []).length;
   const typeLocked = variantCount > 0;
 
   const changes = React.useMemo(() => {
     const out = changedFields(detailsToInput(initial), detailsToInput(draft));
-    if (dropType !== initialType) out.dropType = dropType || null;
+    if (box) {
+      delete out.organizationId;
+      delete out.artistId;
+      delete out.collectionId;
+    } else if (dropType !== initialType) out.dropType = dropType || null;
     return out;
-  }, [initial, draft, dropType, initialType]);
+  }, [initial, draft, dropType, initialType, box]);
   const detailsDirty = Object.keys(changes).length > 0;
   const dirty = detailsDirty || pointsChanged;
   const changeCount = Object.keys(changes).length + (pointsChanged ? 1 : 0);
@@ -123,7 +131,7 @@ export function ProductEditForm({ product }: { product: AdminProductDetail }) {
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (busy || !dirty) return;
-    const next = detailsDirty ? validateDetails(draft, "edit") : {};
+    const next = detailsDirty ? validateDetails(draft, "edit", box) : {};
     if (pointsChanged) {
       const pe = validateRewardPoints(points);
       if (pe) next.rewardPoints = pe;
@@ -187,6 +195,7 @@ export function ProductEditForm({ product }: { product: AdminProductDetail }) {
       <Panel className="overflow-hidden">
         <form onSubmit={submit}>
           <div className="space-y-4 px-4 py-4 sm:px-6 sm:py-5">
+            {box ? null : (
             <div className="space-y-2">
               <div className="flex items-center gap-2">
                 <span className="text-[12px] font-medium text-[var(--text-2)]">Drop type</span>
@@ -211,6 +220,7 @@ export function ProductEditForm({ product }: { product: AdminProductDetail }) {
                 </p>
               ) : null}
             </div>
+            )}
 
             <ProductDetailsFields
               value={draft}
@@ -218,6 +228,7 @@ export function ProductEditForm({ product }: { product: AdminProductDetail }) {
               errors={errors}
               mode="edit"
               disabled={busy}
+              box={box}
             />
 
             {canPoints ? (

@@ -497,7 +497,56 @@ export interface ProductRow {
   isActive?: boolean;
   /** Reward points a buyer earns for this drop. 0 means none set. */
   rewardPoints?: number;
+  /** `GROUP` = a box (group-drops.md). GET /admin/dashboard/products sends it. */
+  kind?: ProductKind;
 }
+
+/* ------------------------------------------------------------------ */
+/* Boxes (group drops) — docs/products/group-drops.md                  */
+/* ------------------------------------------------------------------ */
+
+/** `SINGLE` is every normal drop; `GROUP` is a box made of other drops. */
+export type ProductKind = "SINGLE" | "GROUP";
+
+/** One part of a box, as GET /admin/products/:id and …/:id/parts return it. */
+export interface BoxPart {
+  dropId: string;
+  name: string;
+  /** Units of this drop in one box, 1–5. */
+  quantity: number;
+  image: string | null;
+  variantMode: VariantMode | null;
+  /** The part's active variants — the buyer picks one per part. */
+  variants: {
+    id: string;
+    variantCode: string;
+    label: string;
+    options: { dimension: string; value: string; label: string; hexCode: string | null }[];
+  }[];
+}
+
+/** What a box's contents are written as (POST /groups, PUT /:id/parts). */
+export interface BoxPartInput {
+  dropId: string;
+  quantity: number;
+}
+
+/** Boxes sold, on hold and left under `totalSupply`. Box detail only. */
+export interface BoxCounts {
+  sold: number;
+  held: number;
+  remaining: number;
+}
+
+/**
+ * POST /admin/products/groups. The create-drop body without `skus`,
+ * `dropType`, `collectionId`, `artistId` and `organizationId` (refused):
+ * the box takes its owner from its parts.
+ */
+export type BoxCreateInput = Omit<
+  ProductCreateInput,
+  "skus" | "dropType" | "collectionId" | "artistId" | "organizationId"
+> & { parts: BoxPartInput[] };
 
 /**
  * Documented gap (admin-console-api.md §8): no product name, no status enum,
@@ -1015,7 +1064,14 @@ export interface LineMoneySummary {
 export interface OrderLine {
   id: string;
   position: number;
+  /** On a box's part line, the PART — the box is in `group`. */
   product: { id: string; name: string; code: string };
+  /**
+   * Set when this line is one part of a box: lines sharing `group.key` are
+   * one box entry of `group.quantity` boxes. Null (or absent on older
+   * payloads) for a normal line.
+   */
+  group?: { dropId: string; name: string; key: string; quantity: number } | null;
   quantity: number;
   /** Tax included. */
   unitPrice: string;
@@ -1267,6 +1323,12 @@ export interface AdminProductDetail {
   skuUnits: Paginated<ProductSkuUnit>;
   /** Reward points a buyer earns for this drop. 0 means none set. */
   rewardPoints?: number;
+  /** `GROUP` = a box. Absent on payloads that predate boxes. */
+  kind?: ProductKind;
+  /** A box's contents, in order. `[]` on a normal drop. */
+  parts?: BoxPart[];
+  /** Box only. */
+  boxes?: BoxCounts;
 }
 
 export interface ProductVariantRef {
@@ -4391,7 +4453,8 @@ export interface DropContentTier {
 
 /** GET /artist/drops/:dropId/content. Removed tiers are included. */
 export interface ArtistDropContent {
-  drop: { id: string; publicCode: string; name: string; totalSupply: number };
+  /** `kind: "GROUP"` = a box: it has no content of its own, so no "Add content". */
+  drop: { id: string; publicCode: string; name: string; totalSupply: number; kind?: ProductKind };
   regular: DropContentTier | null;
   exclusive: DropContentTier[];
   limits: { maxExclusiveTiers: number; maxSerialsPerTier: number; maxItemsPerTier: number };

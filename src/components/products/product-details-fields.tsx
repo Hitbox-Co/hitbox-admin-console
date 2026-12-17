@@ -116,10 +116,13 @@ export function detailsFromProduct(p: AdminProductDetail): ProductDetailsDraft {
 
 export function validateDetails(
   d: ProductDetailsDraft,
-  mode: "create" | "edit"
+  mode: "create" | "edit",
+  box = false
 ): Record<string, string> {
   const next: Record<string, string> = {};
   if (!d.name.trim()) next.name = "A name is required.";
+  // A box's totalSupply is the number of boxes that may be sold: required.
+  if (box && !(Number(d.totalSupply) > 0)) next.totalSupply = "How many boxes can be sold — more than 0.";
   if (mode === "create" && d.groupCode && !/^\d{4}$/.test(d.groupCode)) {
     next.groupCode = "Exactly four digits — the server prefixes eight more.";
   }
@@ -177,12 +180,19 @@ export function ProductDetailsFields({
   errors,
   mode,
   disabled,
+  box = false,
 }: {
   value: ProductDetailsDraft;
   onChange: (next: ProductDetailsDraft) => void;
   errors: Record<string, string>;
   mode: "create" | "edit";
   disabled?: boolean;
+  /**
+   * A box (group-drops.md): no owner fields — its organization and artist
+   * come from its parts, and setting them is PRODUCTS_NOT_FOR_GROUP — and
+   * `totalSupply` is the number of boxes, required.
+   */
+  box?: boolean;
 }) {
   const set = <K extends keyof ProductDetailsDraft>(key: K, v: ProductDetailsDraft[K]) =>
     onChange({ ...value, [key]: v });
@@ -219,6 +229,14 @@ export function ProductDetailsFields({
         />
       </Field>
 
+      {box ? (
+        <p className="rounded-[8px] border border-[var(--hairline)] bg-[var(--surface-2)] px-3 py-2 text-[11.5px] leading-relaxed text-[var(--text-3)]">
+          <span className="font-medium text-[var(--text-2)]">Owner: </span>
+          the box takes its organization and artist from its parts, so they aren&rsquo;t set here. The
+          artist or brand who owns the parts approves the box.
+        </p>
+      ) : (
+      <>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field
           label="Brand"
@@ -287,6 +305,8 @@ export function ProductDetailsFields({
       </div>
 
       <OwnershipHint organizationId={value.organizationId} artistId={value.artistId} />
+      </>
+      )}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field label="Category" htmlFor="p-category">
@@ -348,10 +368,15 @@ export function ProductDetailsFields({
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Field
-          label="Total supply"
+          label={box ? "Number of boxes" : "Total supply"}
           htmlFor="p-supply"
           error={errors.totalSupply}
-          hint="Blank means the size is not declared yet."
+          required={box}
+          hint={
+            box
+              ? "How many boxes can be sold. Each part's own free units also limit it."
+              : "Blank means the size is not declared yet."
+          }
         >
           <Input
             id="p-supply"

@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Archive, ArrowLeft, Pencil, ShieldAlert } from "lucide-react";
+import { Archive, ArrowLeft, Boxes, Pencil, ShieldAlert } from "lucide-react";
 import { ApiError } from "@/lib/api/client";
 import {
   useAdminArtists,
@@ -43,6 +43,8 @@ import { SkuUnitsPanel } from "./sku-units-panel";
 import { RewardPointsBadge, RewardPointsPanel } from "./reward-points";
 import { ExclusiveUnitsPanel } from "./exclusive-units-panel";
 import { DropContentReview } from "@/components/rewards/drop-content-review";
+import { BoxContentsPanel, BoxCountsPanel } from "./box-panels";
+import { isBox } from "@/lib/boxes";
 import { isChipBearingDrop, type AdminProductDetail, type ProductSkuUnit } from "@/lib/types";
 
 /**
@@ -103,6 +105,13 @@ export function ProductDetailView({ productId }: { productId: string }) {
   const archived = !!product.archivedAt || product.status === "ARCHIVED";
   // Minting waits for the owner's approval (drop-approval-lifecycle.md §10).
   const gate = mintGate(product, latestReview.data, canReadReviews);
+  /*
+   * A box (group-drops.md) has no units, variants, drop type, collection or
+   * content of its own — those sections are hidden. Its contents and box
+   * counts take their place; prices, images, points and the lifecycle are
+   * the drop's own screens.
+   */
+  const box = isBox(product);
 
   return (
     <div className="space-y-4">
@@ -127,6 +136,7 @@ export function ProductDetailView({ productId }: { productId: string }) {
       <Header product={product} />
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {box ? null : (
         <StatCard
           label="Minted"
           value={formatNumber(product.performance.skuTotal)}
@@ -136,8 +146,9 @@ export function ProductDetailView({ productId }: { productId: string }) {
               : "No declared cap"
           }
         />
+        )}
         {/* Claim counts are omitted for an artist — hide the card, never derive it. */}
-        {product.performance.claimed !== undefined ? (
+        {!box && product.performance.claimed !== undefined ? (
           <StatCard
             label="Claimed"
             value={formatNumber(product.performance.claimed)}
@@ -163,14 +174,23 @@ export function ProductDetailView({ productId }: { productId: string }) {
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <div className="min-w-0 space-y-4 xl:col-span-2">
-          <ProductAllotmentPanel product={product} mintGate={gate} />
-          <ProductVariantsPanel product={product} />
+          {box ? (
+            <>
+              <BoxContentsPanel product={product} />
+              <BoxCountsPanel product={product} />
+            </>
+          ) : (
+            <>
+              <ProductAllotmentPanel product={product} mintGate={gate} />
+              <ProductVariantsPanel product={product} />
+            </>
+          )}
 
           <ProductPricingPanel productId={productId} variants={product.variants ?? []} />
           <ProductGalleryPanel productId={productId} />
 
 
-          {canReadUnits ? (
+          {box ? null : canReadUnits ? (
             <SkuUnitsPanel
               productId={productId}
               totalSupply={product.totalSupply}
@@ -198,8 +218,8 @@ export function ProductDetailView({ productId }: { productId: string }) {
 
           {/* HitBox picking which SKUs open an exclusive tier — content-unlock:manage:global. */}
           {/* The drop's content: review, moderation, exclusive units — content-unlock:manage:global. */}
-          {canPickExclusive ? <DropContentReview dropId={productId} /> : null}
-          {canPickExclusive ? (
+          {canPickExclusive && !box ? <DropContentReview dropId={productId} /> : null}
+          {canPickExclusive && !box ? (
             <ExclusiveUnitsPanel
               productId={productId}
               totalSupply={product.totalSupply}
@@ -212,7 +232,8 @@ export function ProductDetailView({ productId }: { productId: string }) {
           <ProductLifecyclePanel product={product} />
           <RewardPointsPanel product={product} />
           <DetailsPanel product={product} />
-          <ActivityPanel product={product} />
+          {/* Unit holds and claims are the parts' — a box has no units to count. */}
+          {box ? null : <ActivityPanel product={product} />}
         </aside>
       </div>
     </div>
@@ -238,6 +259,7 @@ function Header({ product }: { product: AdminProductDetail }) {
   const org = (orgs.data ?? []).find((o) => o.id === product.organizationId);
   const artist = (artists.data ?? []).find((a) => a.id === product.artistId);
   const archived = !!product.archivedAt || product.status === "ARCHIVED";
+  const box = isBox(product);
 
   return (
     <Panel className="px-4 py-4 sm:px-5">
@@ -245,7 +267,14 @@ function Header({ product }: { product: AdminProductDetail }) {
         <div className="min-w-0 space-y-2">
           <div className="flex flex-wrap items-center gap-2">
             <Mono className="text-[11px]">{product.groupCode}</Mono>
-            <DropTypeBadge type={product.dropType} />
+            {box ? (
+              <Badge tone="accent">
+                <Boxes className="h-3 w-3" aria-hidden />
+                Box
+              </Badge>
+            ) : (
+              <DropTypeBadge type={product.dropType} />
+            )}
             <Badge tone={toneForStatus(product.status)} dot>
               {humanize(product.status)}
             </Badge>
@@ -290,6 +319,9 @@ function Header({ product }: { product: AdminProductDetail }) {
           </dd>
           <dt className="text-text-3">Published</dt>
           <dd className="tnum text-text-1">{formatDate(product.publishedAt)}</dd>
+          {box ? (
+            <dd className="col-span-2 text-[10.5px] text-text-3">Brand and artist come from the parts.</dd>
+          ) : null}
         </dl>
       </div>
     </Panel>
@@ -297,10 +329,17 @@ function Header({ product }: { product: AdminProductDetail }) {
 }
 
 function DetailsPanel({ product }: { product: AdminProductDetail }) {
+  const box = isBox(product);
   const rows: [string, React.ReactNode][] = [
-    ["Drop type", product.dropType ? product.dropType.name : "Untyped (legacy)"],
-    ["Variants", formatNumber((product.variants ?? []).length)],
-    ["Supply", product.totalSupply ? formatNumber(product.totalSupply) : "Not declared"],
+    ...(box
+      ? []
+      : ([
+          ["Drop type", product.dropType ? product.dropType.name : "Untyped (legacy)"],
+          ["Variants", formatNumber((product.variants ?? []).length)],
+        ] as [string, React.ReactNode][])),
+    box
+      ? ["Number of boxes", product.totalSupply ? formatNumber(product.totalSupply) : "Not set"]
+      : ["Supply", product.totalSupply ? formatNumber(product.totalSupply) : "Not declared"],
     ["Purchase limit", product.purchaseLimit ? String(product.purchaseLimit) : "Unlimited"],
     ["Category", product.category ?? "—"],
     ["Rarity", product.rarity ?? "—"],
