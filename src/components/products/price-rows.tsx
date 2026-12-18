@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { Plus, Tag, Trash2 } from "lucide-react";
+import { AlertTriangle, Plus, Tag, Trash2 } from "lucide-react";
+import { NO_COST_PRICE_WARNING } from "@/lib/books";
 import { formatCurrency } from "@/lib/format";
 import { Badge, Button, Input, Mono, Tooltip } from "@/components/ui/primitives";
 import type {
@@ -395,6 +396,15 @@ export function PriceRows({
                 </span>
               ) : null}
             </div>
+
+            {/* Missing cost: the sale books no COST_OF_GOODS line, so profit is
+                overstated and a net-profit royalty is paid on gross. */}
+            {!d.costOfGoods.trim() ? (
+              <p className="flex items-start gap-1.5 rounded-[6px] border border-[rgba(216,166,52,0.3)] bg-[var(--warning-dim)] px-2 py-1.5 text-[11px] leading-relaxed text-[var(--text-1)]">
+                <AlertTriangle className="mt-[1px] h-3 w-3 shrink-0 text-[var(--warning)]" aria-hidden />
+                {NO_COST_PRICE_WARNING}
+              </p>
+            ) : null}
 
             {error ? <p className="text-[11px] text-[var(--danger)]">{error}</p> : null}
           </div>

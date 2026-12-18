@@ -45,6 +45,7 @@ import { PricedLinesTable, UnpricedLines } from "./order-lines";
 import { OrderMoneyPanel, RequestRefundDialog } from "./order-money-panel";
 import { OrderHistory, ShipmentCard, ShipmentForm } from "./shipment-ui";
 import { RefundBanner } from "./refund-banner";
+import { OrderBooksPanel } from "./order-books-panel";
 import type {
   AdminOrderDetail,
   OrderAddress,
@@ -132,6 +133,7 @@ export function OrderDetailView({ orderId }: { orderId: string }) {
 
         <aside className="min-w-0 space-y-4 xl:sticky xl:top-4 xl:self-start">
           <ActionsPanel order={order} onConflict={() => query.refetch()} />
+          <OrderBooksPanel order={order} />
           {order.buyerEmail ? <CustomerPanel order={order} /> : null}
           <DetailsPanel order={order} />
         </aside>
