@@ -31,6 +31,7 @@ import { Badge, Button, Field, Input, Panel, Skeleton, Textarea, Tooltip } from 
 import { useCollectionsLocked } from "@/components/artist/my-collections";
 import { ErrorState } from "@/components/ui/states";
 import { ConfirmDialog } from "@/components/packing/packing-ui";
+import { BOX_NO_CONTENT_COPY, isBox } from "@/lib/boxes";
 import {
   RewardFiles,
   Stat,
@@ -93,6 +94,16 @@ export function ArtistDropContentView({ dropId }: { dropId: string }) {
 
   const { drop, regular, exclusive, limits } = q.data;
   const exclusiveFull = exclusive.length >= limits.maxExclusiveTiers;
+
+  // A box (group-drops.md) has no content of its own: never offer "Add content".
+  if (isBox(drop)) {
+    return (
+      <p className="flex items-start gap-2 rounded-xl border border-[var(--hairline)] bg-[var(--surface-1)] px-4 py-3 text-[12.5px] leading-relaxed text-[var(--text-2)]">
+        <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--text-3)]" aria-hidden />
+        {BOX_NO_CONTENT_COPY}
+      </p>
+    );
+  }
 
   return (
     <div className="space-y-6">

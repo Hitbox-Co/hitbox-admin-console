@@ -23,6 +23,7 @@ import {
   toneForStatus,
 } from "@/components/ui/primitives";
 import type { AdminProductDetail, PublishTarget } from "@/lib/types";
+import { boxPublishBlock, isBox, type PublishBlock } from "@/lib/boxes";
 
 /**
  * Where a drop is in its lifecycle, and the one next step this caller may
@@ -80,6 +81,8 @@ export function ProductLifecyclePanel({ product }: { product: AdminProductDetail
 
   const current = stepOf(product.status);
   const needsMint =
+    // A box has no units of its own; its parts' units are checked at publish.
+    !isBox(product) &&
     product.status === "APPROVED" &&
     product.totalSupply > 0 &&
     product.performance.skuTotal === 0 &&
@@ -274,6 +277,10 @@ function PublishAction({ product }: { product: AdminProductDetail }) {
   const staged = product.status === "PUBLISHED";
   const [target, setTarget] = React.useState<PublishTarget>("ACTIVE");
   const [note, setNote] = React.useState("");
+  const box = isBox(product);
+  // A box's refusal names the parts to fix, each linked — kept on screen,
+  // not only in a toast, so the links can be followed.
+  const [boxBlock, setBoxBlock] = React.useState<PublishBlock | null>(null);
 
   /*
    * The server's checks, in its order, as far as this screen can see them.
@@ -287,7 +294,10 @@ function PublishAction({ product }: { product: AdminProductDetail }) {
   if (pricesQuery.data && !pricesQuery.data.some((p) => p.status === "ACTIVE")) {
     blockers.push("No active price in any market.");
   }
-  if (product.totalSupply > 0 && product.performance.skuTotal === 0) {
+  if (box) {
+    if (!(product.parts ?? []).length) blockers.push("Add parts first.");
+    if (!(product.totalSupply > 0)) blockers.push("Set the number of boxes.");
+  } else if (product.totalSupply > 0 && product.performance.skuTotal === 0) {
     blockers.push("Supply is declared but no unit is minted — it would be purchasable with nothing to deliver.");
   }
 
@@ -297,6 +307,7 @@ function PublishAction({ product }: { product: AdminProductDetail }) {
       {
         onSuccess: (res) => {
           setNote("");
+          setBoxBlock(null);
           const review = res.clearedReview;
           toast.success(
             `${res.product.status === "ACTIVE" ? "Live on the storefront" : "Published (staged)"}${
@@ -305,6 +316,14 @@ function PublishAction({ product }: { product: AdminProductDetail }) {
           );
         },
         onError: (err) => {
+          if (err instanceof ApiError && err.code === "PRODUCTS_PUBLISH_BLOCKED" && box) {
+            const block = boxPublishBlock(err.details);
+            if (block) {
+              setBoxBlock(block);
+              toast.error(`Cannot publish yet. ${block.parts.length ? "Some parts need fixing." : block.message}`);
+              return;
+            }
+          }
           if (err instanceof ApiError && err.code === "PRODUCTS_PUBLISH_BLOCKED") {
             // details.field names exactly what is missing.
             const field = (err.details as { field?: string } | null)?.field;
@@ -359,6 +378,24 @@ function PublishAction({ product }: { product: AdminProductDetail }) {
           placeholder="Launch window confirmed."
         />
       </Field>
+      {boxBlock ? (
+        <Warn>
+          {boxBlock.message}
+          {boxBlock.parts.length ? (
+            <ul className="mt-1 space-y-0.5">
+              {boxBlock.parts.map((p) => (
+                <li key={p.dropId}>
+                  <Link href={`/products/${p.dropId}`} className="font-medium text-[var(--text-1)] hover:underline">
+                    {p.name}
+                  </Link>
+                  {" — "}
+                  {p.message}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </Warn>
+      ) : null}
       {blockers.length ? (
         <Warn>
           Publishing will be refused:

@@ -3,7 +3,9 @@
 import * as React from "react";
 import { Info, Receipt } from "lucide-react";
 import { useDashboardFinance, useRevenueSummary } from "@/lib/api/hooks";
-import { formatCurrency, formatNumber, moneyEntries } from "@/lib/format";
+import { formatCurrency, formatNumber } from "@/lib/format";
+import { COST_OF_GOODS_TIP, STRIPE_FEES_TIP, marginPercent } from "@/lib/books";
+import { ProfitBreakdown } from "@/components/finance/profit-breakdown";
 import { usePageChrome } from "@/components/layout/app-shell";
 import { Panel, PanelHeader, Segmented, Tooltip } from "@/components/ui/primitives";
 import { MoneyValue, currenciesIn } from "@/components/ui/money";
@@ -66,11 +68,13 @@ export default function FinanceOverviewPage() {
           />
         </Panel>
       ) : (
-        <div className="animate-fade-rise grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {summary.data.map((row) => (
-            <RevenueCard key={row.currency} row={row} />
-          ))}
-        </div>
+        <Panel className="animate-fade-rise">
+          <PanelHeader
+            title="Revenue summary"
+            description="From the platform ledger. Cost of goods and Stripe fees are counted only from their own ledger lines."
+          />
+          <RevenueSummaryTable rows={summary.data} />
+        </Panel>
       )}
 
       <Panel>
@@ -115,91 +119,101 @@ export default function FinanceOverviewPage() {
 /* ------------------------------------------------------------------ */
 
 /**
- * One card per currency, and no grand total anywhere on the screen.
+ * One column per currency, and no grand total anywhere on the screen.
  *
- * `netMargin` is computed server-side as gross less cost of goods, gateway
- * fees, refunds, chargebacks and royalties — it is not recomputed here from
- * the parts, because the strings would have to be parsed to floats to do it
- * and two of those added together stop being money.
+ * `netMargin` is computed server-side as gross less cost of goods, Stripe
+ * fees, refunds, chargebacks and royalties. It is shown as sent, never
+ * recomputed here from the parts.
  */
-function RevenueCard({ row }: { row: RevenueSummaryRow }) {
-  const gross = Number.parseFloat(row.grossRevenue) || 0;
-  const margin = Number.parseFloat(row.netMargin) || 0;
-  const marginPct = gross > 0 ? (margin / gross) * 100 : null;
-
-  const deductions: [string, string][] = [
-    ["Cost of goods", row.costOfGoods],
-    ["Gateway fees", row.gatewayFees],
-    ["Refunds", row.refunds],
-    ["Chargebacks", row.chargebacks],
-    ["Royalty expense", row.royaltyExpense],
+function RevenueSummaryTable({ rows }: { rows: RevenueSummaryRow[] }) {
+  const lines: { label: string; pick: (r: RevenueSummaryRow) => string; minus?: boolean; tip?: string }[] = [
+    { label: "Gross revenue", pick: (r) => r.grossRevenue },
+    { label: "Cost of goods", pick: (r) => r.costOfGoods, minus: true, tip: COST_OF_GOODS_TIP },
+    { label: "Stripe fees", pick: (r) => r.gatewayFees, minus: true, tip: STRIPE_FEES_TIP },
+    { label: "Refunds", pick: (r) => r.refunds, minus: true },
+    { label: "Chargebacks", pick: (r) => r.chargebacks, minus: true },
+    { label: "Royalties", pick: (r) => r.royaltyExpense, minus: true },
   ];
-
+  const head = "px-4 py-2 text-[10.5px] font-medium uppercase tracking-[0.04em] text-[var(--text-3)]";
   return (
-    <Panel>
-      <PanelHeader
-        title={row.currency}
-        description={`${formatNumber(row.orderCount)} ${row.orderCount === 1 ? "order" : "orders"} booked`}
-      />
-      <div className="space-y-4 px-4 py-4">
-        <div>
-          <p className="text-[11px] text-[var(--text-3)]">Net margin</p>
-          <p className="tnum mt-0.5 text-[26px] font-semibold leading-[1.15] tracking-[-0.02em] text-[var(--text-1)]">
-            {formatCurrency(row.netMargin, row.currency)}
-          </p>
-          {marginPct !== null ? (
-            <Tooltip content="Net margin as a share of gross revenue, within this currency only.">
-              <p className="mt-1 cursor-help text-[12px] text-[var(--text-3)]">
-                {marginPct.toFixed(1)}% of gross
-              </p>
-            </Tooltip>
-          ) : null}
-        </div>
-
-        <div className="border-t border-[var(--hairline)] pt-3.5">
-          <Meter
-            label="Margin of gross"
-            value={Math.round(Math.max(margin, 0))}
-            max={Math.round(gross) || 1}
-            color={margin >= 0 ? STATUS.good : STATUS.serious}
-          />
-        </div>
-
-        <dl className="space-y-1.5 border-t border-[var(--hairline)] pt-3.5">
-          <div className="flex items-baseline justify-between gap-4">
-            <dt className="text-[12px] text-[var(--text-2)]">Gross revenue</dt>
-            <dd className="tnum text-[12px] font-medium text-[var(--text-1)]">
-              {formatCurrency(row.grossRevenue, row.currency)}
-            </dd>
-          </div>
-          {deductions.map(([label, value]) => (
-            <div key={label} className="flex items-baseline justify-between gap-4">
-              <dt className="text-[12px] text-[var(--text-3)]">{label}</dt>
-              <dd className="tnum text-[12px] text-[var(--text-2)]">
-                −{formatCurrency(value, row.currency)}
-              </dd>
-            </div>
+    <div className="overflow-x-auto">
+      <table className="w-full text-[12.5px]">
+        <thead>
+          <tr className="border-b border-[var(--hairline)]">
+            <th className={`${head} text-left`}>Line</th>
+            {rows.map((r) => (
+              <th key={r.currency} className={`${head} text-right`}>
+                {r.currency}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-[var(--hairline)]">
+          <tr>
+            <td className="px-4 py-2 text-[var(--text-3)]">Orders booked</td>
+            {rows.map((r) => (
+              <td key={r.currency} className="tnum px-4 py-2 text-right text-[var(--text-2)]">
+                {formatNumber(r.orderCount)}
+              </td>
+            ))}
+          </tr>
+          {lines.map((l) => (
+            <tr key={l.label}>
+              <td className="px-4 py-2 text-[var(--text-2)]">
+                {l.minus ? <span className="mr-1 inline-block w-3 text-[var(--text-3)]">−</span> : null}
+                {l.tip ? (
+                  <Tooltip content={l.tip}>
+                    <span className="cursor-help underline decoration-dotted underline-offset-2">{l.label}</span>
+                  </Tooltip>
+                ) : (
+                  l.label
+                )}
+              </td>
+              {rows.map((r) => {
+                const v = l.pick(r);
+                return (
+                  <td key={r.currency} className="tnum px-4 py-2 text-right text-[var(--text-2)]">
+                    {l.minus && Number(v) !== 0 ? "−" : ""}
+                    {formatCurrency(v.replace(/^-/, ""), r.currency)}
+                  </td>
+                );
+              })}
+            </tr>
           ))}
-        </dl>
-      </div>
-    </Panel>
+          <tr className="bg-[var(--surface-2)]">
+            <td className="px-4 py-2.5 font-semibold text-[var(--text-1)]">
+              <span className="mr-1 inline-block w-3 text-[var(--text-3)]">=</span>Net margin
+            </td>
+            {rows.map((r) => {
+              const negative = r.netMargin.trim().startsWith("-");
+              return (
+                <td
+                  key={r.currency}
+                  className={`tnum px-4 py-2.5 text-right text-[13.5px] font-semibold ${negative ? "text-[var(--danger)]" : "text-[var(--text-1)]"}`}
+                >
+                  {negative ? "−" : ""}
+                  {formatCurrency(r.netMargin.replace(/^-/, ""), r.currency)}
+                </td>
+              );
+            })}
+          </tr>
+          <tr>
+            <td className="px-4 py-2 text-[11.5px] text-[var(--text-3)]">Margin of gross</td>
+            {rows.map((r) => (
+              <td key={r.currency} className="tnum px-4 py-2 text-right text-[11.5px] text-[var(--text-3)]">
+                {marginPercent(r.netMargin, r.grossRevenue) ?? "—"}
+              </td>
+            ))}
+          </tr>
+        </tbody>
+      </table>
+    </div>
   );
 }
 
 /* ------------------------------------------------------------------ */
 /* The dashboard re-slice                                              */
 /* ------------------------------------------------------------------ */
-
-const LINES: { key: keyof FinanceSection; label: string; note?: string }[] = [
-  { key: "grossRevenue", label: "Gross revenue", note: "Order amount" },
-  { key: "collectedRevenue", label: "Collected", note: "Succeeded payments" },
-  { key: "refundedAmount", label: "Refunded", note: "Processed refunds only" },
-  { key: "netRevenue", label: "Net revenue", note: "Collected less refunded" },
-  { key: "costOfGoods", label: "Cost of goods" },
-  { key: "gatewayFees", label: "Gateway fees" },
-  { key: "royalties", label: "Royalties" },
-  { key: "profit", label: "Profit", note: "Net less COGS, fees and royalties" },
-];
 
 function DashboardFinance({ finance }: { finance: FinanceSection }) {
   const currencies = React.useMemo(
@@ -223,51 +237,15 @@ function DashboardFinance({ finance }: { finance: FinanceSection }) {
         ))}
       </div>
 
-      <div className="overflow-x-auto rounded-[8px] border border-[var(--hairline)]">
-        <table className="w-full text-[13px]">
-          <thead>
-            <tr className="border-b border-[var(--hairline)]">
-              <th className="px-4 py-2 text-left text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--text-3)]">
-                Line
-              </th>
-              {currencies.map((c) => (
-                <th
-                  key={c}
-                  className="px-4 py-2 text-right text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--text-3)]"
-                >
-                  {c}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-[var(--hairline)]">
-            {LINES.map(({ key, label, note }) => (
-              <tr key={key}>
-                <td className="px-4 py-2.5">
-                  <p className="text-[var(--text-1)]">{label}</p>
-                  {note ? (
-                    <p className="text-[11px] text-[var(--text-3)]">{note}</p>
-                  ) : null}
-                </td>
-                {currencies.map((c) => {
-                  const raw = finance[key][c];
-                  return (
-                    <td
-                      key={c}
-                      className="tnum px-4 py-2.5 text-right text-[var(--text-2)]"
-                    >
-                      {raw ? (
-                        moneyEntries({ [c]: raw })[0].formatted
-                      ) : (
-                        <span className="text-[var(--text-3)]">—</span>
-                      )}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className="overflow-hidden rounded-[8px] border border-[var(--hairline)]">
+        <ProfitBreakdown
+          figures={finance}
+          before={[
+            { label: "Gross revenue", money: finance.grossRevenue, note: "Order amount" },
+            { label: "Collected", money: finance.collectedRevenue, note: "Succeeded payments" },
+            { label: "Refunded", money: finance.refundedAmount, note: "Processed refunds only" },
+          ]}
+        />
       </div>
     </div>
   );

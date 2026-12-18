@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { useSearchParams } from "next/navigation";
 import { Plus, Scale } from "lucide-react";
 import { useRoyaltyRules } from "@/lib/api/hooks";
 import { formatDate, humanize, shortId } from "@/lib/format";
@@ -32,13 +33,23 @@ import type { RoyaltyRule } from "@/lib/types";
  * screen offers — and nothing else.
  */
 export default function RoyaltyRulesPage() {
+  // ?rule=<id> opens that rule (the re-price preview links here).
+  return (
+    <React.Suspense fallback={<Panel><TableSkeleton rows={8} cols={6} /></Panel>}>
+      <RoyaltyRulesView />
+    </React.Suspense>
+  );
+}
+
+function RoyaltyRulesView() {
   const perms = usePermissions();
+  const linkedRule = useSearchParams().get("rule");
   const list = useListState<{ artistId?: string; productId?: string }>({
     artistId: undefined,
     productId: undefined,
   });
 
-  const [openId, setOpenId] = React.useState<string | null>(null);
+  const [openId, setOpenId] = React.useState<string | null>(linkedRule);
   const [creating, setCreating] = React.useState(false);
   const query = useRoyaltyRules(list.params);
 

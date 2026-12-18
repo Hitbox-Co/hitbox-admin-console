@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ChevronRight, Package, Sparkles } from "lucide-react";
 import { useProducts } from "@/lib/api/hooks";
+import { isBox } from "@/lib/boxes";
 import { formatNumber, humanize } from "@/lib/format";
 import { Badge, Panel, PanelHeader, Skeleton, toneForStatus } from "@/components/ui/primitives";
 import { EmptyState, ErrorState } from "@/components/ui/states";
@@ -31,7 +32,8 @@ export function ManageContentLink({ dropId, className }: { dropId: string; class
  */
 export function AddContentToDropsPanel() {
   const q = useProducts({ page: 1, limit: 10 });
-  const rows = q.data?.items ?? [];
+  // A box has no content of its own — its parts do.
+  const rows = (q.data?.items ?? []).filter((r) => !isBox(r));
 
   return (
     <Panel className="overflow-hidden">

@@ -135,7 +135,8 @@ export function ProductPricingPanel({
   };
 
   return (
-    <Panel className="overflow-hidden">
+    // #pricing: the order Money card links here when a sale booked no cost.
+    <Panel id="pricing" className="scroll-mt-4 overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--hairline)] px-3 py-2.5">
         <p className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-3)]">
           Pricing{rows.length ? ` (${rows.length})` : ""}

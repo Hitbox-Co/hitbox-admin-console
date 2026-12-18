@@ -3,27 +3,20 @@
 import * as React from "react";
 import { BookOpen } from "lucide-react";
 import { useFinanceLedger } from "@/lib/api/hooks";
-import { formatCurrency, formatDateTime, humanize, shortId } from "@/lib/format";
+import { formatDateTime, humanize, shortId } from "@/lib/format";
+import { CATEGORY_ORDER, categoryLabel, signedAmount } from "@/lib/books";
+import { Amount } from "@/components/ui/money";
 import { usePageChrome } from "@/components/layout/app-shell";
 import { Badge, Mono, Panel } from "@/components/ui/primitives";
 import { DataTable, Pagination, type Column } from "@/components/ui/table";
-import { FilterRow, FilterSelect, useListState } from "@/components/ui/filters";
+import { FilterPicker, FilterRow, FilterSelect, useListState } from "@/components/ui/filters";
 import { OrderPicker } from "@/components/finance/entity-pickers";
 import { usePermissions } from "@/components/layout/authz-provider";
 import { EmptyState, ErrorState, TableSkeleton } from "@/components/ui/states";
 import { ScopeNotice } from "@/components/finance/scope-notice";
 import { FINANCE_CURRENCIES, type FinanceEntry } from "@/lib/types";
 
-const CATEGORIES = [
-  "SALE_REVENUE",
-  "COST_OF_GOODS",
-  "GATEWAY_FEE",
-  "REFUND",
-  "CHARGEBACK",
-  "ROYALTY_EXPENSE",
-  "ROYALTY_PAYOUT",
-  "ADJUSTMENT",
-];
+const CATEGORIES = CATEGORY_ORDER.map((value) => ({ value, label: categoryLabel(value) }));
 
 /**
  * The platform's own books, line by line.
@@ -63,16 +56,7 @@ export default function FinanceLedgerPage() {
         key: "category",
         header: "Category",
         cell: (r) => (
-          <div className="min-w-0">
-            <p className="truncate text-[13px] text-[var(--text-1)]">
-              {humanize(r.category)}
-            </p>
-            {r.description ? (
-              <p className="mt-0.5 truncate text-[11px] text-[var(--text-3)]">
-                {r.description}
-              </p>
-            ) : null}
-          </div>
+          <p className="truncate text-[13px] text-[var(--text-1)]">{categoryLabel(r.category)}</p>
         ),
       },
       {
@@ -88,33 +72,23 @@ export default function FinanceLedgerPage() {
         key: "amount",
         header: "Amount",
         numeric: true,
+        // CREDIT is +, DEBIT is −. The old per-row costOfGoods / gatewayFee
+        // columns are not shown: reports count only the COST_OF_GOODS and
+        // GATEWAY_FEE lines themselves.
         cell: (r) => (
-          <span className="font-medium text-[var(--text-1)]">
-            {formatCurrency(r.amount, r.currency)}
-          </span>
+          <div className="min-w-0 max-w-[360px] text-right">
+            {r.direction === "DEBIT" ? (
+              <Amount amount={signedAmount(r.direction, r.amount)} currency={r.currency} className="font-medium" />
+            ) : (
+              <Amount amount={signedAmount(r.direction, r.amount)} currency={r.currency} signed className="font-medium" />
+            )}
+            {r.description ? (
+              <p className="mt-0.5 truncate text-[11px] text-[var(--text-3)]" title={r.description}>
+                {r.description}
+              </p>
+            ) : null}
+          </div>
         ),
-      },
-      {
-        key: "cogs",
-        header: "Cost of goods",
-        numeric: true,
-        cell: (r) =>
-          r.costOfGoods ? (
-            formatCurrency(r.costOfGoods, r.currency)
-          ) : (
-            <span className="text-[var(--text-3)]">—</span>
-          ),
-      },
-      {
-        key: "fee",
-        header: "Gateway fee",
-        numeric: true,
-        cell: (r) =>
-          r.gatewayFee ? (
-            formatCurrency(r.gatewayFee, r.currency)
-          ) : (
-            <span className="text-[var(--text-3)]">—</span>
-          ),
       },
       {
         key: "order",
@@ -145,7 +119,7 @@ export default function FinanceLedgerPage() {
 
       <Panel className="overflow-hidden">
         <FilterRow onReset={list.reset} active={list.active}>
-          <FilterSelect
+          <FilterPicker
             label="Category"
             value={list.filters.category}
             onChange={(v) => list.setFilter("category", v)}

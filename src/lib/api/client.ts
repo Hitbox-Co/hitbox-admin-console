@@ -293,6 +293,23 @@ export class ApiError extends Error {
       case "PRODUCTS_RELEASE_GATE_UNAVAILABLE":
         return "The approval check is not wired up on this deployment, so publishing is refused.";
 
+      /* Boxes (group-drops.md §4). */
+      case "PRODUCTS_GROUP_PART_INVALID":
+        // details.problems names each part; the form shows them inline.
+        return "Some parts can't go in a box — see the marked parts.";
+      case "PRODUCTS_GROUP_MIXED_ORGANIZATIONS":
+        return "All parts must belong to the same organization.";
+      case "PRODUCTS_GROUP_PARTS_LOCKED":
+        return "Contents are locked once the box is in review.";
+      case "PRODUCTS_NOT_A_GROUP":
+        return "This drop is not a box.";
+      case "PRODUCTS_NOT_FOR_GROUP":
+        return "A box takes its organization and artist from its parts, and has no drop type or collection.";
+      case "SKUS_GROUP_HAS_NO_UNITS":
+        return "A box has no units of its own — mint units on its parts.";
+      case "DROP_CONTENT_GROUP_HAS_NO_CONTENT":
+        return "A box has no content of its own; add content to its parts.";
+
       /* Shipments and cancelling (order-history-and-shipments.md §8, checkout-sweep.md §5). */
       case "ORDERS_SHIPMENT_REQUIRED":
         return "Orders are shipped by recording the carrier and tracking number.";
@@ -586,6 +603,8 @@ export class ApiError extends Error {
         return "That step is not available from where this record is now.";
       case "FINANCE_NOTHING_TO_PAY":
         return "Nothing was eligible — every balance is below its threshold or already batched.";
+      case "FINANCE_REPRICE_UNCHANGED":
+        return "This sale is already priced by the correct rule. Nothing to change.";
       case "FINANCE_ALREADY_REVERSED":
         return "This entry has already been reversed. Reversing twice would double-credit it.";
 

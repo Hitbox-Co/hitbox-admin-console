@@ -30,10 +30,10 @@ import {
 } from "@/components/ui/primitives";
 import {
   CurrencyPicker,
-  MoneyBreakdown,
   MoneyValue,
   currenciesIn,
 } from "@/components/ui/money";
+import { ProfitBreakdown } from "@/components/finance/profit-breakdown";
 import {
   EmptyState,
   ErrorState,
@@ -531,14 +531,11 @@ function FinancePanel({ data }: { data: NonNullable<ReturnType<typeof useDashboa
   // An artist login (the only response carrying `returns`) never sees money
   // taken back, and its `royalties` counts sale royalties only.
   const artistView = "returns" in data;
-  const lines: [string, typeof f.grossRevenue, string][] = [
-    ["Gross revenue", f.grossRevenue, "Order value"],
-    ["Collected", f.collectedRevenue, "Succeeded payments"],
-    ...(artistView ? [] : [["Refunded", f.refundedAmount, "Processed refunds"] as [string, typeof f.grossRevenue, string]]),
-    ["Net revenue", f.netRevenue, artistView ? "" : "Collected less refunded"],
-    ["Cost of goods", f.costOfGoods, ""],
-    ["Gateway fees", f.gatewayFees, ""],
-    ["Royalties", f.royalties, artistView ? "Earned on sales" : ""],
+  // Net revenue → − Cost of goods → − Stripe fees → − Royalties → = Profit.
+  const before = [
+    { label: "Gross revenue", money: f.grossRevenue, note: "Order value" },
+    { label: "Collected", money: f.collectedRevenue, note: "Succeeded payments" },
+    ...(artistView ? [] : [{ label: "Refunded", money: f.refundedAmount, note: "Processed refunds" }]),
   ];
 
   return (
@@ -557,25 +554,7 @@ function FinancePanel({ data }: { data: NonNullable<ReturnType<typeof useDashboa
           </IfCanOpen>
         }
       />
-      <div className="divide-y divide-[var(--hairline)]">
-        {lines.map(([label, money, note]) => (
-          <div key={label} className="flex items-start justify-between gap-4 px-4 py-2.5">
-            <div>
-              <p className="text-[12px] text-[var(--text-2)]">{label}</p>
-              {note ? (
-                <p className="text-[11px] text-[var(--text-3)]">{note}</p>
-              ) : null}
-            </div>
-            <MoneyValue money={money} size="sm" className="shrink-0" />
-          </div>
-        ))}
-      </div>
-      <div className="border-t border-[var(--hairline)] bg-[var(--surface-2)] px-4 py-3">
-        <p className="mb-1.5 text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--text-3)]">
-          Profit
-        </p>
-        <MoneyBreakdown money={f.profit} />
-      </div>
+      <ProfitBreakdown figures={f} before={before} netNote={artistView ? "" : undefined} />
 
       {data.payments ? (
         <div className="border-t border-[var(--hairline)] px-4 py-3">

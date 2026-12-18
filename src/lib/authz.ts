@@ -490,6 +490,8 @@ const ROUTE_ACCESS: Record<string, (p: Permissions) => boolean> = {
   "/products": (p) => p.canRead("drop"),
   "/products/detail": (p) => p.canOpenDropPage(),
   "/products/new": (p) => p.canManageCatalog(),
+  // POST /admin/products/groups — globalOnly, like every catalog write.
+  "/products/new-box": (p) => p.canManageCatalog(),
   // GET /admin/drop-types takes drop:read with no organization context, so
   // only a platform-wide read passes. Writes are gated on the page.
   "/products/types": (p) => p.reaches("drop"),

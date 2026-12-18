@@ -114,6 +114,7 @@ import type {
   RequestRefundInput,
   ResolveDisputeInput,
   ReverseEntryInput,
+  RepriceResult,
   ReviewPaymentInput,
   RevenueSummaryRow,
   RoyaltyBalance,
@@ -136,6 +137,9 @@ import type {
   FinanceSection,
   MarketInput,
   ProductCreateInput,
+  BoxCreateInput,
+  BoxPart,
+  BoxPartInput,
   MarketRow,
   MediaAssetUrl,
   MediaListResponse,
@@ -1119,6 +1123,64 @@ export function usePublishProduct(productId: string) {
   });
 }
 
+/* ------------------------------------------------------------------ */
+/* Boxes (group drops) — docs/products/group-drops.md                  */
+/* ------------------------------------------------------------------ */
+
+/**
+ * POST /admin/products/groups — drop:manage:global. Never sends `skus`,
+ * `dropType`, `collectionId`, `artistId` or `organizationId`: the API refuses
+ * them, and the box takes its owner from its parts.
+ */
+export function useCreateBox() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: BoxCreateInput) => {
+      const body = { ...withoutRewardPoints(payload) } as Record<string, unknown>;
+      for (const k of ["skus", "dropType", "collectionId", "artistId", "organizationId"]) delete body[k];
+      return api.post<unknown>("admin/products/groups", body).then(unwrap<AdminProductDetail>);
+    },
+    onSuccess: () => invalidateProducts(qc),
+  });
+}
+
+/** GET /admin/products/:id/parts — the box's parts, in order. */
+export function useBoxParts(productId: string, enabled = true) {
+  return useQuery({
+    ...baseOptions,
+    queryKey: ["admin-product", productId, "parts"],
+    queryFn: () => api.get<unknown>(`admin/products/${productId}/parts`).then(unwrap<BoxPart[]>),
+    enabled: enabled && !!productId,
+  });
+}
+
+/** PUT /admin/products/:id/parts — the whole contents. DRAFT or REJECTED only. */
+export function useReplaceBoxParts(productId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (parts: BoxPartInput[]) =>
+      api.put<unknown>(`admin/products/${productId}/parts`, { parts }).then(unwrap<AdminProductDetail>),
+    onSuccess: () => invalidateProducts(qc),
+  });
+}
+
+/**
+ * Drops to put in a box: the catalog list searched by name or code. It
+ * already leaves archived drops out; inactive ones and boxes (`kind`) are
+ * filtered by the picker.
+ */
+export function useDropSearch(q: string, enabled = true) {
+  const term = q.trim();
+  return useQuery({
+    ...baseOptions,
+    queryKey: ["products", "box-part-search", term],
+    queryFn: () =>
+      api.get<Paginated<ProductRow>>("admin/dashboard/products", { page: 1, limit: 20, q: term || undefined }),
+    enabled,
+    placeholderData: (prev) => prev,
+  });
+}
+
 /** Soft archive — sets archivedAt, isActive false and status ARCHIVED. */
 export function useArchiveProduct() {
   const qc = useQueryClient();
@@ -2066,6 +2128,25 @@ export function useReverseRoyaltyEntry(entryId: string) {
         .post<unknown>(`admin/finance/royalty-entries/${entryId}/reverse`, payload)
         .then(unwrap<RoyaltyEntry>),
     onSuccess: () => invalidateMoney(qc),
+  });
+}
+
+/**
+ * Re-prices the sold unit behind an entry with the rule in force for its
+ * sale (api-reference.md "Re-pricing a sale"): reverses its live entries and
+ * accrues the right ones, in one transaction. `dryRun` writes nothing and
+ * shows the before and after. Same gate as reverse (override:global).
+ */
+export function useRepriceRoyaltyEntry(entryId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: { reason: string; dryRun: boolean }) =>
+      api
+        .post<unknown>(`admin/finance/royalty-entries/${entryId}/reprice`, payload)
+        .then(unwrap<RepriceResult>),
+    onSuccess: (res) => {
+      if (!res.dryRun) invalidateMoney(qc);
+    },
   });
 }
 

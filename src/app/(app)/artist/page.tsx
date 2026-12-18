@@ -1,6 +1,7 @@
 "use client";
 
 import { ManageContentLink } from "@/components/artist/drop-content-shortcuts";
+import { isBox } from "@/lib/boxes";
 import * as React from "react";
 import Link from "next/link";
 import {
@@ -224,7 +225,7 @@ function DropsPanel({ query }: { query: ReturnType<typeof useProducts> }) {
               <span className="tnum shrink-0 text-[11.5px] text-[var(--text-3)]">
                 {formatNumber(r.totalSupply)}
               </span>
-              {canOpenContent ? <ManageContentLink dropId={r.id} /> : null}
+              {canOpenContent && !isBox(r) ? <ManageContentLink dropId={r.id} /> : null}
             </li>
           ))}
         </ul>
