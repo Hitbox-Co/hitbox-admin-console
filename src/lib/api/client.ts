@@ -603,6 +603,8 @@ export class ApiError extends Error {
         return "That step is not available from where this record is now.";
       case "FINANCE_NOTHING_TO_PAY":
         return "Nothing was eligible — every balance is below its threshold or already batched.";
+      case "FINANCE_REPRICE_UNCHANGED":
+        return "This sale is already priced by the correct rule. Nothing to change.";
       case "FINANCE_ALREADY_REVERSED":
         return "This entry has already been reversed. Reversing twice would double-credit it.";
 

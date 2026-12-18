@@ -114,6 +114,7 @@ import type {
   RequestRefundInput,
   ResolveDisputeInput,
   ReverseEntryInput,
+  RepriceResult,
   ReviewPaymentInput,
   RevenueSummaryRow,
   RoyaltyBalance,
@@ -2127,6 +2128,25 @@ export function useReverseRoyaltyEntry(entryId: string) {
         .post<unknown>(`admin/finance/royalty-entries/${entryId}/reverse`, payload)
         .then(unwrap<RoyaltyEntry>),
     onSuccess: () => invalidateMoney(qc),
+  });
+}
+
+/**
+ * Re-prices the sold unit behind an entry with the rule in force for its
+ * sale (api-reference.md "Re-pricing a sale"): reverses its live entries and
+ * accrues the right ones, in one transaction. `dryRun` writes nothing and
+ * shows the before and after. Same gate as reverse (override:global).
+ */
+export function useRepriceRoyaltyEntry(entryId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: { reason: string; dryRun: boolean }) =>
+      api
+        .post<unknown>(`admin/finance/royalty-entries/${entryId}/reprice`, payload)
+        .then(unwrap<RepriceResult>),
+    onSuccess: (res) => {
+      if (!res.dryRun) invalidateMoney(qc);
+    },
   });
 }
 

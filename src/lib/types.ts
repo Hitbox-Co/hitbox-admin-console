@@ -2519,6 +2519,36 @@ export interface ReverseEntryInput {
   reason: string;
 }
 
+/** One royalty row of a re-price: what is recorded now (`from`) or what the right rule gives (`to`). */
+export interface RepriceLine {
+  /** Null on a `to` row of a dry run: nothing was written. */
+  entryId: string | null;
+  ruleId: string;
+  payeeType: string;
+  payeeId: string | null;
+  basis: string;
+  /** "45.000". */
+  percentage: string | null;
+  amount: string;
+  currency: string;
+  status: string;
+}
+
+/** POST /admin/finance/royalty-entries/:entryId/reprice → data. */
+export interface RepriceResult {
+  dryRun: boolean;
+  orderId: string;
+  orderLineUnitId: string | null;
+  skuId: string | null;
+  from: RepriceLine[];
+  to: RepriceLine[];
+  /** Every id list is empty on a dry run. */
+  reversedEntryIds: string[];
+  clawbackEntryIds: string[];
+  adjustmentIds: string[];
+  createdEntryIds: string[];
+}
+
 /* ---- Balances and payouts ----------------------------------------- */
 
 export interface RoyaltyBalance {

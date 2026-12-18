@@ -10,6 +10,7 @@
     "verify:earnings": "tsx scripts/verify-earnings.ts",
     "verify:role-scope": "tsx scripts/verify-role-scope.ts",
     "verify:boxes": "tsx scripts/verify-boxes.ts",
+    "verify:reprice": "tsx scripts/verify-reprice.ts",
     "verify:gating": "tsx scripts/verify-gating.ts",
     "typecheck": "tsc --noEmit",
     "build:icons": "node scripts/build-icons.mjs",

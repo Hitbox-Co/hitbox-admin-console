@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { Coins } from "lucide-react";
+import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
+import { Coins, MoreHorizontal, RefreshCw } from "lucide-react";
 import { useRoyaltyEntries, usePrefetchRoyaltyEntry } from "@/lib/api/hooks";
 import { formatCurrency, formatDateTime, humanize, shortId } from "@/lib/format";
 import { usePageChrome } from "@/components/layout/app-shell";
@@ -16,7 +17,9 @@ import { FINANCE_CURRENCIES, type RoyaltyEntry } from "@/lib/types";
 import { ArtistEarningsNote, ArtistEntriesPanel } from "@/components/finance/artist-earnings";
 import { DEDUCTION_LABEL, artistView, isArtistEntry, isDeduction } from "@/lib/earnings";
 import { formatDate } from "@/lib/format";
-import { Tooltip } from "@/components/ui/primitives";
+import { Button, Tooltip } from "@/components/ui/primitives";
+import { canRepriceEntry } from "@/lib/reprice";
+import { RepriceDialog } from "@/components/finance/reprice-dialog";
 
 const STATUSES = ["ACCRUED", "PENDING_PAYOUT", "PAID", "REVERSED"];
 const ENTRY_TYPES = ["ORIGINAL", "ADJUSTMENT"];
@@ -70,6 +73,9 @@ function StaffRoyalties() {
   const perms = usePermissions();
 
   const [openId, setOpenId] = React.useState<string | null>(null);
+  const [repriceEntry, setRepriceEntry] = React.useState<RoyaltyEntry | null>(null);
+  // Re-price: the same grant as Reverse (payment-royalty:override:global).
+  const canOverride = perms.canOverrideRoyalties();
   const prefetch = usePrefetchRoyaltyEntry();
   const query = useRoyaltyEntries(list.params);
 
@@ -187,8 +193,20 @@ function StaffRoyalties() {
           </span>
         ),
       },
+      ...(canOverride
+        ? ([
+            {
+              key: "actions",
+              header: "",
+              cell: (r) =>
+                canRepriceEntry(r, canOverride) ? (
+                  <RowActions onReprice={() => setRepriceEntry(r)} />
+                ) : null,
+            },
+          ] as Column<RoyaltyEntry>[])
+        : []),
     ],
-    []
+    [canOverride]
   );
 
   return (
@@ -275,8 +293,53 @@ function StaffRoyalties() {
       </Panel>
 
       {openId ? (
-        <RoyaltyEntryDrawer entryId={openId} onClose={() => setOpenId(null)} />
+        <RoyaltyEntryDrawer entryId={openId} onClose={() => setOpenId(null)} onOpenEntry={setOpenId} />
+      ) : null}
+      {repriceEntry ? (
+        <RepriceDialog
+          entryId={repriceEntry.id}
+          knownPayee={{
+            id: repriceEntry.payee.artistId ?? repriceEntry.payee.organizationId,
+            name: repriceEntry.payee.name,
+          }}
+          onClose={() => setRepriceEntry(null)}
+          onOpenEntry={setOpenId}
+        />
       ) : null}
     </>
+  );
+}
+
+/**
+ * A row's actions. Clicks stop here: the row itself opens the drawer, and
+ * React events from the portaled menu still bubble to it.
+ */
+function RowActions({ onReprice }: { onReprice: () => void }) {
+  return (
+    <div onClick={(e) => e.stopPropagation()} className="flex justify-end">
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger asChild>
+          <Button variant="ghost" size="icon-sm" aria-label="Entry actions">
+            <MoreHorizontal className="h-4 w-4" />
+          </Button>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Portal>
+          <DropdownMenu.Content
+            align="end"
+            sideOffset={4}
+            onClick={(e) => e.stopPropagation()}
+            className="z-[70] min-w-[160px] rounded-[10px] border border-[var(--hairline-strong)] bg-[var(--surface-1)] p-1 shadow-[var(--shadow-3)]"
+          >
+            <DropdownMenu.Item
+              onSelect={onReprice}
+              className="flex cursor-pointer select-none items-center gap-2 rounded-[6px] px-2 py-1.5 text-[12.5px] text-[var(--text-1)] outline-none data-[highlighted]:bg-[var(--surface-2)]"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+              Re-price…
+            </DropdownMenu.Item>
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      </DropdownMenu.Root>
+    </div>
   );
 }

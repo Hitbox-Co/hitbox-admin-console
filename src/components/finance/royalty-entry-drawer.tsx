@@ -3,7 +3,7 @@
 import * as React from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import { toast } from "sonner";
-import { Undo2, X } from "lucide-react";
+import { RefreshCw, Undo2, X } from "lucide-react";
 import { ApiError } from "@/lib/api/client";
 import { useReverseRoyaltyEntry, useRoyaltyEntry } from "@/lib/api/hooks";
 import { formatCurrency, formatDateTime, humanize, shortId } from "@/lib/format";
@@ -23,6 +23,8 @@ import { ErrorState, NotPermitted } from "@/components/ui/states";
 import type { ReversalReasonCode, RoyaltyEntryDetail } from "@/lib/types";
 import { formatDate } from "@/lib/format";
 import { DEDUCTION_LABEL, artistEntryStatus, isArtistEntry, isDeduction, noNegative } from "@/lib/earnings";
+import { canRepriceEntry, repricedBy } from "@/lib/reprice";
+import { RepriceDialog } from "./reprice-dialog";
 
 /**
  * One royalty entry, the arithmetic behind it, and every correction posted
@@ -67,9 +69,12 @@ const REASON_CODES: { value: ReversalReasonCode; label: string; hint: string }[]
 export function RoyaltyEntryDrawer({
   entryId,
   onClose,
+  onOpenEntry,
 }: {
   entryId: string;
   onClose: () => void;
+  /** Switches the drawer to another entry (the new one after a re-price). */
+  onOpenEntry?: (id: string) => void;
 }) {
   const perms = usePermissions();
   const query = useRoyaltyEntry(entryId);
@@ -94,6 +99,11 @@ export function RoyaltyEntryDrawer({
    */
   const canReverse = perms.canOverrideRoyalties();
   const alreadyReversed = entry?.status === "REVERSED";
+  // Re-price: same grant as Reverse, and only on a live sale entry.
+  const canReprice = entry && !artist ? canRepriceEntry(entry, canReverse) : false;
+  const [repricing, setRepricing] = React.useState(false);
+  // A re-price leaves a RULE_CORRECTION adjustment on the entry it replaced.
+  const repriced = entry && !artist ? repricedBy(entry.adjustments) : undefined;
 
   const commit = () => {
     if (!reason.trim()) return;
@@ -131,9 +141,22 @@ export function RoyaltyEntryDrawer({
                     {artistStatus.label}
                   </Badge>
                 ) : entry ? (
-                  <Badge tone={toneForStatus(entry.status)} dot>
-                    {humanize(entry.status)}
-                  </Badge>
+                  repriced && entry.status === "REVERSED" ? (
+                    <Badge tone="info" dot>
+                      Re-priced
+                    </Badge>
+                  ) : (
+                    <>
+                      <Badge tone={toneForStatus(entry.status)} dot>
+                        {humanize(entry.status)}
+                      </Badge>
+                      {repriced ? (
+                        <Badge tone="info" dot>
+                          Re-priced
+                        </Badge>
+                      ) : null}
+                    </>
+                  )
                 ) : null}
               </Dialog.Description>
             </div>
@@ -155,6 +178,20 @@ export function RoyaltyEntryDrawer({
               <ErrorState error={query.error} onRetry={() => query.refetch()} />
             ) : entry ? (
               <>
+                {repriced ? (
+                  <Panel className="px-4 py-3">
+                    <p className="flex items-center gap-2 text-[12px] font-medium text-[var(--text-1)]">
+                      <RefreshCw className="h-3.5 w-3.5 text-[var(--info)]" aria-hidden />
+                      Re-priced {formatDateTime(repriced.createdAt)}
+                    </p>
+                    <p className="mt-1 text-[12px] leading-relaxed text-[var(--text-2)]">{repriced.reason}</p>
+                    <p className="mt-1 text-[11px] text-[var(--text-3)]">
+                      {entry.status === "REVERSED"
+                        ? "This entry was replaced by the correct rule's entry."
+                        : "It was already paid or in a payout, so the difference comes off the payee's next payout."}
+                    </p>
+                  </Panel>
+                ) : null}
                 <AmountHeader entry={entry} />
                 <CalculationPanel entry={entry} />
 
@@ -202,8 +239,9 @@ export function RoyaltyEntryDrawer({
                 />
               ) : alreadyReversed ? (
                 <p className="text-[11px] text-[var(--text-3)]">
-                  Already reversed. Reversing twice would double-credit it, so the
-                  API refuses.
+                  {repriced
+                    ? "Re-priced: reversed and replaced by the correct rule's entry."
+                    : "Already reversed. Reversing twice would double-credit it, so the API refuses."}
                 </p>
               ) : reversing ? (
                 <>
@@ -267,17 +305,33 @@ export function RoyaltyEntryDrawer({
                     Reverses this entry only — the other payees on a split deal keep
                     their earnings.
                   </p>
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => setReversing(true)}
-                  >
-                    <Undo2 className="h-3.5 w-3.5" />
-                    Reverse
-                  </Button>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {canReprice ? (
+                      <Button variant="secondary" size="sm" onClick={() => setRepricing(true)}>
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Re-price
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setReversing(true)}
+                    >
+                      <Undo2 className="h-3.5 w-3.5" />
+                      Reverse
+                    </Button>
+                  </div>
                 </div>
               )}
             </div>
+          ) : null}
+          {repricing && entry ? (
+            <RepriceDialog
+              entryId={entryId}
+              knownPayee={{ id: entry.payee.artistId ?? entry.payee.organizationId, name: entry.payee.name }}
+              onClose={() => setRepricing(false)}
+              onOpenEntry={onOpenEntry}
+            />
           ) : null}
         </Dialog.Content>
       </Dialog.Portal>
