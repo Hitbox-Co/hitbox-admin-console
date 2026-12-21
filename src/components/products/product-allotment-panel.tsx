@@ -94,11 +94,14 @@ export function ProductAllotmentPanel({
         .map(([k, n]) => ({ name: humanize(k), value: n }))
     : [];
 
-  const orders = Object.entries(perf.ordersByStatus)
+  // Stock and sales figures are absent for a masked drop reader: their
+  // meters and charts are left out, never drawn as zero.
+  const orders = Object.entries(perf.ordersByStatus ?? {})
     .filter(([, n]) => n > 0)
     .map(([k, n]) => ({ name: humanize(k), value: n }));
 
-  const reserved = perf.reservedHeld + perf.reservedCommitted;
+  const hasReserved = perf.reservedHeld !== undefined && perf.reservedCommitted !== undefined;
+  const reserved = (perf.reservedHeld ?? 0) + (perf.reservedCommitted ?? 0);
 
   if (canReadUnits && summaryQuery.isLoading) {
     return (
@@ -159,19 +162,23 @@ export function ProductAllotmentPanel({
               No supply is declared, so there is no cap to measure against.
             </p>
           )}
-          <Meter
-            value={reserved}
-            max={Math.max(minted, reserved)}
-            label="Reserved"
-            color={STATUS.warning}
-            hint={`${formatNumber(perf.reservedHeld)} held while payment settles · ${formatNumber(perf.reservedCommitted)} committed.`}
-          />
-          <Meter
-            value={perf.resaleActive}
-            max={minted}
-            label="Listed for resale"
-            color={SERIES[2]}
-          />
+          {hasReserved ? (
+            <Meter
+              value={reserved}
+              max={Math.max(minted, reserved)}
+              label="Reserved"
+              color={STATUS.warning}
+              hint={`${formatNumber(perf.reservedHeld)} held while payment settles · ${formatNumber(perf.reservedCommitted)} committed.`}
+            />
+          ) : null}
+          {perf.resaleActive !== undefined ? (
+            <Meter
+              value={perf.resaleActive}
+              max={minted}
+              label="Listed for resale"
+              color={SERIES[2]}
+            />
+          ) : null}
         </Section>
 
         {allotment ? (

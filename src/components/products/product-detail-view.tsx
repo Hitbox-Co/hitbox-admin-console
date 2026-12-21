@@ -112,6 +112,13 @@ export function ProductDetailView({ productId }: { productId: string }) {
    * the drop's own screens.
    */
   const box = isBox(product);
+  /*
+   * A masked drop reader (drop:read:masked — the Content Manager) gets the
+   * catalog record without commerce data: sales, stock, pricing and the
+   * release workflow aren't theirs. Each section goes when its data is
+   * absent; pricing and the lifecycle (separate routes) by the grant.
+   */
+  const commerce = perms.readsDropFully();
 
   return (
     <div className="space-y-4">
@@ -159,17 +166,25 @@ export function ProductDetailView({ productId }: { productId: string }) {
             }
           />
         ) : null}
-        <StatCard
-          label="Orders"
-          value={formatNumber(product.performance.orders)}
-          hint={`${formatNumber(product.performance.wishlists)} on wishlists`}
-        />
-        <StatCard
-          label="Revenue"
-          // One row per currency. There is no FX rate in the system.
-          value={<MoneyValue money={product.performance.revenue} />}
-          hint="Excludes cancelled orders"
-        />
+        {product.performance.orders !== undefined ? (
+          <StatCard
+            label="Orders"
+            value={formatNumber(product.performance.orders)}
+            hint={
+              product.performance.wishlists !== undefined
+                ? `${formatNumber(product.performance.wishlists)} on wishlists`
+                : undefined
+            }
+          />
+        ) : null}
+        {product.performance.revenue !== undefined ? (
+          <StatCard
+            label="Revenue"
+            // One row per currency. There is no FX rate in the system.
+            value={<MoneyValue money={product.performance.revenue} />}
+            hint="Excludes cancelled orders"
+          />
+        ) : null}
       </div>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
@@ -177,7 +192,7 @@ export function ProductDetailView({ productId }: { productId: string }) {
           {box ? (
             <>
               <BoxContentsPanel product={product} />
-              <BoxCountsPanel product={product} />
+              {product.boxes ? <BoxCountsPanel product={product} /> : null}
             </>
           ) : (
             <>
@@ -186,7 +201,8 @@ export function ProductDetailView({ productId }: { productId: string }) {
             </>
           )}
 
-          <ProductPricingPanel productId={productId} variants={product.variants ?? []} />
+          {/* GET …/prices needs FULL drop visibility (it carries cost of goods). */}
+          {commerce ? <ProductPricingPanel productId={productId} variants={product.variants ?? []} /> : null}
           <ProductGalleryPanel productId={productId} />
 
 
@@ -229,11 +245,11 @@ export function ProductDetailView({ productId }: { productId: string }) {
         </div>
 
         <aside className="min-w-0 space-y-4">
-          <ProductLifecyclePanel product={product} />
+          {commerce ? <ProductLifecyclePanel product={product} /> : null}
           <RewardPointsPanel product={product} />
           <DetailsPanel product={product} />
           {/* Unit holds and claims are the parts' — a box has no units to count. */}
-          {box ? null : <ActivityPanel product={product} />}
+          {box || product.performance.reservedHeld === undefined ? null : <ActivityPanel product={product} />}
         </aside>
       </div>
     </div>
@@ -319,7 +335,8 @@ function Header({ product }: { product: AdminProductDetail }) {
           </dd>
           <dt className="text-text-3">Published</dt>
           <dd className="tnum text-text-1">{formatDate(product.publishedAt)}</dd>
-          {box ? (
+          {/* How a box is owned: a catalog detail, not shown to a masked reader. */}
+          {box && "complianceStatus" in product ? (
             <dd className="col-span-2 text-[10.5px] text-text-3">Brand and artist come from the parts.</dd>
           ) : null}
         </dl>
@@ -337,10 +354,15 @@ function DetailsPanel({ product }: { product: AdminProductDetail }) {
           ["Drop type", product.dropType ? product.dropType.name : "Untyped (legacy)"],
           ["Variants", formatNumber((product.variants ?? []).length)],
         ] as [string, React.ReactNode][])),
-    box
-      ? ["Number of boxes", product.totalSupply ? formatNumber(product.totalSupply) : "Not set"]
-      : ["Supply", product.totalSupply ? formatNumber(product.totalSupply) : "Not declared"],
-    ["Purchase limit", product.purchaseLimit ? String(product.purchaseLimit) : "Unlimited"],
+    // Sales settings — absent for a masked drop reader (a box's count with its `boxes`).
+    ...((box
+      ? product.boxes
+        ? [["Number of boxes", product.totalSupply ? formatNumber(product.totalSupply) : "Not set"]]
+        : []
+      : [["Supply", product.totalSupply ? formatNumber(product.totalSupply) : "Not declared"]]) as [string, React.ReactNode][]),
+    ...("purchaseLimit" in product
+      ? ([["Purchase limit", product.purchaseLimit ? String(product.purchaseLimit) : "Unlimited"]] as [string, React.ReactNode][])
+      : []),
     ["Category", product.category ?? "—"],
     ["Rarity", product.rarity ?? "—"],
     ["Vertical", product.vertical ?? "—"],
@@ -352,21 +374,25 @@ function DetailsPanel({ product }: { product: AdminProductDetail }) {
           : "Age-specific, no minimum"
         : "None",
     ],
-    [
-      "Odds disclosure",
-      product.oddsDisclosureRef ? (
-        <a
-          href={product.oddsDisclosureRef}
-          target="_blank"
-          rel="noreferrer"
-          className="text-accent hover:underline"
-        >
-          View
-        </a>
-      ) : (
-        "None"
-      ),
-    ],
+    ...("oddsDisclosureRef" in product
+      ? ([
+          [
+            "Odds disclosure",
+            product.oddsDisclosureRef ? (
+              <a
+                href={product.oddsDisclosureRef}
+                target="_blank"
+                rel="noreferrer"
+                className="text-accent hover:underline"
+              >
+                View
+              </a>
+            ) : (
+              "None"
+            ),
+          ],
+        ] as [string, React.ReactNode][])
+      : []),
     ["Release start", formatDateTime(product.releaseStart)],
     ["Release end", formatDateTime(product.releaseEnd)],
     ["Published", formatDateTime(product.publishedAt)],
@@ -391,14 +417,15 @@ function DetailsPanel({ product }: { product: AdminProductDetail }) {
 
 function ActivityPanel({ product }: { product: AdminProductDetail }) {
   const p = product.performance;
-  const items: [string, number, string?][] = [
-    // Omitted for an artist — the tile goes with it.
-    ...(p.unclaimed !== undefined ? [["Unclaimed", p.unclaimed] as [string, number]] : []),
+  // A tile whose figure is absent (artist login, masked drop reader) goes with it.
+  const candidates: [string, number | undefined, string?][] = [
+    ["Unclaimed", p.unclaimed],
     ["Held", p.reservedHeld, "Temporary holds while payment settles."],
     ["Committed", p.reservedCommitted],
     ["Resale live", p.resaleActive],
     ["Wishlists", p.wishlists],
   ];
+  const items = candidates.filter((c): c is [string, number, string?] => c[1] !== undefined);
   return (
     <Panel>
       <PanelHeader title="Commerce" />

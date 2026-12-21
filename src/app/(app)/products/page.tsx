@@ -392,7 +392,8 @@ function ProductsView() {
         ) : (
           <>
             <DataTable
-              columns={columns}
+              // A masked drop reader gets no complianceStatus: drop its column.
+              columns={perms.readsDropMasked() ? columns.filter((c) => c.key !== "compliance") : columns}
               rows={rows}
               getRowKey={(r) => r.id}
               onRowClick={

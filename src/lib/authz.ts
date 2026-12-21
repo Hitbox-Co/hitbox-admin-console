@@ -410,6 +410,30 @@ export class Permissions {
     return this.hasAction("drop", "configure", "global");
   }
 
+  /**
+   * Drop data at FULL visibility: sales, stock, suppliers, prices, drop
+   * types. `drop:read:masked` (the Content Manager) reaches every drop but
+   * none of that — the backend guards those routes with
+   * `minVisibility: 'FULL'` (docs/authorization/masked-drop-read.md).
+   * `minScope` is the breadth the route admits: "global" for routes with no
+   * organization context.
+   */
+  readsDropFully(minScope: Scope = "own"): boolean {
+    const need = SCOPE_RANK[minScope];
+    return this.parsed.some(
+      (p) =>
+        p.resource === "drop" &&
+        (p.action === "read" || p.action === "manage") &&
+        SCOPE_RANK[p.scope] >= need &&
+        SCOPE_VISIBILITY[p.scope] === "FULL"
+    );
+  }
+
+  /** Reaches drops only masked: the catalog and content, no commerce data. */
+  readsDropMasked(): boolean {
+    return this.can("drop", "read", "masked") && !this.readsDropFully();
+  }
+
   canOpenDropPage(): boolean {
     return this.reaches("drop");
   }
@@ -494,7 +518,8 @@ const ROUTE_ACCESS: Record<string, (p: Permissions) => boolean> = {
   "/products/new-box": (p) => p.canManageCatalog(),
   // GET /admin/drop-types takes drop:read with no organization context, so
   // only a platform-wide read passes. Writes are gated on the page.
-  "/products/types": (p) => p.reaches("drop"),
+  // GET /admin/drop-types needs FULL drop visibility (masked readers: 403).
+  "/products/types": (p) => p.readsDropFully("global"),
   // The artist directory (/admin/artists) takes drop:read; it carries no
   // organization context, so only a platform-wide read passes.
   "/artists": (p) => p.reaches("drop"),
@@ -508,12 +533,13 @@ const ROUTE_ACCESS: Record<string, (p: Permissions) => boolean> = {
   "/artist-collections": (p) => p.can("brand-artist-record", "read", "global"),
   "/release-approvals": (p) => p.canRead("release-approval"),
   "/supply": (p) => p.reaches("reports-dashboards"),
-  "/supply/consignments": (p) => p.reaches("drop"),
+  "/supply/consignments": (p) => p.readsDropFully("global"),
   "/supply/chips": (p) => p.reaches("nfc-tag-claim"),
   // GLOBAL or masked — Support reaches every unit with masked owners.
   "/inventory": (p) => p.reaches("collectible-instance"),
-  "/supply/vendors": (p) => p.can("drop", "read", "global"),
-  "/demand": (p) => p.canRead("drop"),
+  "/supply/vendors": (p) => p.readsDropFully("global"),
+  // Demand signals: FULL drop visibility; the dashboard narrows by organization.
+  "/demand": (p) => p.readsDropFully(),
   "/content": (p) => p.canRead("content-unlock"),
   "/media": (p) => p.reaches("assets-documents-upload"),
   // dashboard/provenance gates on nfc-tag-claim only — a collectible-instance
