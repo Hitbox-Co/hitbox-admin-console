@@ -36,7 +36,10 @@ function ContentView() {
   const [period, setPeriod] = React.useState<Period>("month");
   const query = useDashboard({ period });
   // Artists add content per drop; this page only reports. Show them the way in.
-  const isArtist = usePermissions().canOpen("/artist/drops");
+  const perms = usePermissions();
+  const isArtist = perms.canOpen("/artist/drops");
+  // A masked drop reader (content manager) gets no locked Artists box.
+  const hideLockedArtists = perms.readsDropMasked();
 
   usePageChrome({
     title: "Exclusive content",
@@ -101,7 +104,13 @@ function ContentView() {
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <div
+            className={
+              artists || !hideLockedArtists
+                ? "grid grid-cols-1 gap-4 lg:grid-cols-2"
+                : "grid grid-cols-1 gap-4"
+            }
+          >
             <Panel>
               <PanelHeader
                 title="Bundle health"
@@ -151,7 +160,7 @@ function ContentView() {
                   ))}
                 </div>
               </Panel>
-            ) : (
+            ) : hideLockedArtists ? null : (
               <Panel className="p-4">
                 <p className="mb-3 text-[13px] font-semibold text-[var(--text-1)]">
                   Artists
