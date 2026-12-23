@@ -62,6 +62,7 @@ export default function DashboardPage() {
 function DashboardView() {
   const [filters, setFilters] = React.useState<PeriodState>({ period: "month" });
   const { perms, loading: authzLoading } = useAuthz();
+  const maskedDrops = perms.readsDropMasked();
 
   const query = useDashboard({
     period: filters.period,
@@ -118,7 +119,7 @@ function DashboardView() {
         <div className="space-y-4 animate-fade-rise">
           <SummaryRow data={d!} />
 
-          <DashboardBody data={d!} />
+          <DashboardBody data={d!} maskedDrops={maskedDrops} />
 
           {d!.activity ? (
             <Panel>
@@ -140,7 +141,9 @@ function DashboardView() {
             </Panel>
           ) : null}
 
-          <HiddenSections data={d!} />
+          {/* A masked drop reader (content manager) works on content only: the
+              list of sections they can't open tells them nothing useful. */}
+          {maskedDrops ? null : <HiddenSections data={d!} />}
         </div>
       )}
     </>
@@ -161,22 +164,25 @@ function DashboardView() {
  */
 function DashboardBody({
   data,
+  maskedDrops,
 }: {
   data: NonNullable<ReturnType<typeof useDashboard>["data"]>;
+  /** Drops read masked: no locked Finance card either. */
+  maskedDrops: boolean;
 }) {
   const primary = [
     <TrendPanels key="trends" data={data} />,
     <OperationsPanel key="ops" data={data} />,
     <MarketsPanel key="markets" data={data} />,
     <ProductsPanel key="products" data={data} />,
-  ].filter((n) => React.isValidElement(n) && renders(n, data));
+  ].filter((n) => React.isValidElement(n) && renders(n, data, maskedDrops));
 
   const secondary = [
     <FinancePanel key="finance" data={data} />,
     <ProvenancePanel key="provenance" data={data} />,
     <ContentAndArtists key="catalogue" data={data} />,
     <GatewayPanel key="gateways" data={data} />,
-  ].filter((n) => React.isValidElement(n) && renders(n, data));
+  ].filter((n) => React.isValidElement(n) && renders(n, data, maskedDrops));
 
   // Only one side has content: flow it into an even grid instead of a column.
   if (primary.length === 0 || secondary.length === 0) {
@@ -211,7 +217,8 @@ function DashboardBody({
  */
 function renders(
   node: React.ReactElement,
-  data: NonNullable<ReturnType<typeof useDashboard>["data"]>
+  data: NonNullable<ReturnType<typeof useDashboard>["data"]>,
+  maskedDrops = false
 ): boolean {
   switch (node.key) {
     case "trends":
@@ -222,9 +229,10 @@ function renders(
       return "markets" in data;
     case "products":
       return "products" in data;
-    // Finance always renders: when the key is absent it shows why.
+    // Finance renders even when absent, to say why — except for a masked drop
+    // reader, who never needs revenue and gets no locked card.
     case "finance":
-      return true;
+      return "finance" in data || !maskedDrops;
     case "provenance":
       return "provenance" in data;
     case "catalogue":
@@ -293,7 +301,11 @@ function SummaryRow({ data }: { data: NonNullable<ReturnType<typeof useDashboard
         key="products"
         label="Drops"
         value={formatNumber(s.totalProducts)}
-        hint={`${formatNumber(data.products?.active)} active drops`}
+        hint={
+          data.products?.active !== undefined
+            ? `${formatNumber(data.products.active)} active drops`
+            : `${formatNumber(data.products?.new)} new this period`
+        }
       />
     );
   }
@@ -639,7 +651,9 @@ function ProductsPanel({ data }: { data: NonNullable<ReturnType<typeof useDashbo
   if (!data.products) return null;
   const p = data.products;
 
-  const states: [string, number][] = [
+  // Absent for a masked drop reader: the approval pipeline isn't theirs.
+  const hasStates = p.draft !== undefined;
+  const states: [string, number | undefined][] = [
     ["Draft", p.draft],
     ["Submitted", p.submitted],
     ["In review", p.inReview],
@@ -668,8 +682,9 @@ function ProductsPanel({ data }: { data: NonNullable<ReturnType<typeof useDashbo
         }
       />
 
+      {hasStates || data.returns ? (
       <div className="flex flex-wrap gap-1.5 border-b border-[var(--hairline)] px-4 py-3">
-        {states.map(([label, count]) => (
+        {(hasStates ? states : []).map(([label, count]) => (
           <Badge key={label} tone={toneForStatus(label.toUpperCase().replace(" ", "_"))}>
             {label} <span className="tnum ml-0.5 opacity-70">{formatNumber(count)}</span>
           </Badge>
@@ -685,7 +700,9 @@ function ProductsPanel({ data }: { data: NonNullable<ReturnType<typeof useDashbo
           </Tooltip>
         ) : null}
       </div>
+      ) : null}
 
+      {p.inventory ? (
       <div className="px-4 py-3">
         <p className="mb-2.5 flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-[0.04em] text-[var(--text-3)]">
           <PackageSearch className="h-3 w-3" aria-hidden />
@@ -734,6 +751,7 @@ function ProductsPanel({ data }: { data: NonNullable<ReturnType<typeof useDashbo
           </table>
         </div>
       </div>
+      ) : null}
     </Panel>
   );
 }

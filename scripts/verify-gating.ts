@@ -74,7 +74,8 @@ const ROLE_GRANTS: Record<string, string[]> = {
     "age-specific-flag:read:masked",
     "general-location:read:masked",
     "collectible-instance:update:global",
-    "drop:read:global",
+    // docs/authorization/masked-drop-read.md: drops without commerce data.
+    "drop:read:masked",
   ],
   HITBOX_ORDER_MANAGER: [
     "order:manage:global",
@@ -345,6 +346,21 @@ function main() {
   check("system admin gets Drop content", navFor("HITBOX_SYSTEM_ADMIN").includes("/drop-content"), true);
   check("content manager gets Drop content", navFor("HITBOX_CONTENT_MANAGER").includes("/drop-content"), true);
   check("content manager can open the drop page a row links to", permsFor("HITBOX_CONTENT_MANAGER").canOpen("/products/detail"), true);
+  // Masked drop read (content manager cleanup tracker): only their content work.
+  {
+    const cm = navFor("HITBOX_CONTENT_MANAGER");
+    for (const href of ["/supply/vendors", "/supply/consignments", "/demand", "/products/types"]) {
+      check(`content manager does NOT get ${href}`, cm.includes(href), false);
+    }
+    for (const href of ["/dashboard", "/products", "/artists", "/content", "/drop-content", "/rewards", "/media"]) {
+      check(`content manager keeps ${href}`, cm.includes(href), true);
+    }
+    const dm = navFor("HITBOX_DROP_MANAGER");
+    check("drop manager keeps Consignments", dm.includes("/supply/consignments"), true);
+    check("drop manager keeps Vendors", dm.includes("/supply/vendors"), true);
+    check("content manager reads drops masked", permsFor("HITBOX_CONTENT_MANAGER").readsDropMasked(), true);
+    check("drop manager reads drops fully", permsFor("HITBOX_DROP_MANAGER").readsDropMasked(), false);
+  }
   check("brand admin does NOT get Drop content", brandAdminNav.includes("/drop-content"), false);
   check("artist does NOT get Drop content", artistNav.includes("/drop-content"), false);
   check("order manager does NOT get Drop content", navFor("HITBOX_ORDER_MANAGER").includes("/drop-content"), false);

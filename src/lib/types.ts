@@ -263,20 +263,24 @@ export interface InventoryRow {
   available: number;
 }
 
+/**
+ * The per-status counts and `inventory` are absent for a masked drop reader
+ * (drop:read:masked): `total` and `new` only.
+ */
 export interface ProductsSection {
   total: number;
   new: number;
-  draft: number;
-  submitted: number;
-  inReview: number;
-  approved: number;
-  rejected: number;
-  published: number;
-  active: number;
-  ended: number;
-  archived: number;
+  draft?: number;
+  submitted?: number;
+  inReview?: number;
+  approved?: number;
+  rejected?: number;
+  published?: number;
+  active?: number;
+  ended?: number;
+  archived?: number;
   /** Capped at 10. Full list is the /products sub-endpoint. */
-  inventory: InventoryRow[];
+  inventory?: InventoryRow[];
 }
 
 export interface ContentSection {
@@ -485,7 +489,8 @@ export interface ProductRow {
   name: string;
   status: string;
   totalSupply: number;
-  complianceStatus: string | null;
+  /** Absent for a masked drop reader (drop:read:masked). */
+  complianceStatus?: string | null;
   isAgeSpecific: boolean;
   minimumAge: number | null;
   organizationId: string | null;
@@ -1225,20 +1230,25 @@ export interface OrderStatusInput {
 /* Products — /admin/products (admin-write-apis.md §3)                 */
 /* ------------------------------------------------------------------ */
 
+/**
+ * For a masked drop reader (drop:read:masked) only `skuTotal` and the claim
+ * counts come back: `orders`, `ordersByStatus`, `revenue`, `wishlists`,
+ * `resaleActive`, `reservedHeld` and `reservedCommitted` are absent.
+ */
 export interface ProductPerformance {
   skuTotal: number;
   /** Absent (not null) for an artist login: artists never see claim status. */
   claimed?: number;
   /** Absent (not null) for an artist login: artists never see claim status. */
   unclaimed?: number;
-  reservedHeld: number;
-  reservedCommitted: number;
-  orders: number;
-  ordersByStatus: Record<string, number>;
+  reservedHeld?: number;
+  reservedCommitted?: number;
+  orders?: number;
+  ordersByStatus?: Record<string, number>;
   /** Excludes cancelled orders. Never sum across currencies. */
-  revenue: Money;
-  resaleActive: number;
-  wishlists: number;
+  revenue?: Money;
+  resaleActive?: number;
+  wishlists?: number;
 }
 
 export interface ProductSkuUnit {
@@ -1280,15 +1290,16 @@ export interface AdminProductDetail {
   category: string | null;
   rarity: string | null;
   status: string;
-  complianceStatus: string | null;
+  /** Absent for a masked drop reader (drop:read:masked), like purchaseLimit and oddsDisclosureRef. */
+  complianceStatus?: string | null;
   totalSupply: number;
-  purchaseLimit: number | null;
+  purchaseLimit?: number | null;
   releaseStart: string | null;
   releaseEnd: string | null;
   publishedAt: string | null;
   isAgeSpecific: boolean;
   minimumAge: number | null;
-  oddsDisclosureRef: string | null;
+  oddsDisclosureRef?: string | null;
   isActive: boolean;
   archivedAt: string | null;
   createdAt: string;
