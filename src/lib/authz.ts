@@ -593,8 +593,10 @@ export const NAV_ITEMS: NavItem[] = [
     label: "Dashboard",
     icon: "LayoutDashboard",
     group: "Overview",
-    // "always — the payload itself is filtered" (admin-console-api.md §0)
-    visible: (p) => p.canOpen("/dashboard"),
+    // "always — the payload itself is filtered" (admin-console-api.md §0).
+    // Except a vendor's own staff: /dashboard redirects them to /vendor, so
+    // the link would only ever lead back to the portal.
+    visible: (p) => p.canOpen("/dashboard") && !p.isVendorOnly,
   },
   {
     /*

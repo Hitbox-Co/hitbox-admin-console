@@ -236,9 +236,9 @@ function main() {
   );
 
   check(
-    "a vendor is offered the dashboard and the vendor portal only",
+    "a vendor is offered the vendor portal only (the dashboard redirects there)",
     navFor("VENDOR"),
-    ["/dashboard", "/vendor"]
+    ["/vendor"]
   );
   check("a vendor is vendor-only", permsFor("VENDOR").isVendorOnly, true);
   check("a system admin is not vendor-only", permsFor("HITBOX_SYSTEM_ADMIN").isVendorOnly, false);
