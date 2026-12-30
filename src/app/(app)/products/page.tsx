@@ -376,8 +376,7 @@ function ProductsView() {
           <p className="flex items-start gap-2 border-b border-[var(--hairline)] bg-[var(--surface-2)] px-4 py-2 text-[11.5px] leading-relaxed text-[var(--text-3)]">
             <Info className="mt-[1px] h-3.5 w-3.5 shrink-0" aria-hidden />
             <span>
-              Brand, artist and kind narrow the {formatNumber(loaded)} drops on this page —
-              the catalog endpoint takes none of them as a query, so{" "}
+              Brand, artist and kind narrow the {formatNumber(loaded)} drops on this page only, so{" "}
               {formatNumber(total - loaded)} further{" "}
               {total - loaded === 1 ? "drop is" : "drops are"} outside this filter.
               Raise the page size, or narrow by status first.

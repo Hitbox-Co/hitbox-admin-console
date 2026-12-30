@@ -228,7 +228,7 @@ function PackingDetail({ orderId }: { orderId: string }) {
             </Panel>
           ) : !canScan && !progress.complete && state.unitState !== "NONE" ? (
             <Panel className="px-4 py-3 text-[12.5px] text-[var(--text-3)]">
-              You can view this order. Scanning and shipping need order:manage.
+              You can view this order, but your role can&rsquo;t scan or ship it.
             </Panel>
           ) : null}
 
@@ -276,7 +276,7 @@ function PackingDetail({ orderId }: { orderId: string }) {
               {canScan ? (
                 <ShipAction orderId={orderId} readyToShip={state.readyToShip} status={state.status} />
               ) : (
-                <p className="text-[12px] text-[var(--text-3)]">Shipping needs order:manage.</p>
+                <p className="text-[12px] text-[var(--text-3)]">Your role can&rsquo;t ship orders.</p>
               )}
             </div>
           </Panel>

@@ -7,6 +7,7 @@ import { Check, FileWarning, Lock, RotateCcw, ScrollText, X } from "lucide-react
 import { ApiError } from "@/lib/api/client";
 import { useAmendRelease, useReleaseDecision, useReopenRelease } from "@/lib/api/hooks";
 import { formatDateTime, humanize } from "@/lib/format";
+import { decisionBlockReasons } from "@/lib/release-reasons";
 import { useAuthz, usePermissions } from "@/components/layout/authz-provider";
 import {
   Badge,
@@ -183,18 +184,20 @@ export function ReviewDecisionPanel({
               </Button>
             </div>
 
-            {!canApprove ? (
-              <Reason>
-                {ageIncomplete && approval.canApprove
+            {/* The two server reasons can be the same sentence: say it once. */}
+            {decisionBlockReasons({
+              canApprove,
+              canReject: approval.canReject,
+              approveReason:
+                ageIncomplete && approval.canApprove
                   ? "This drop is age-restricted with no minimum age. It cannot be approved until the drop carries one."
                   : approval.approveBlockedReason ??
                     approval.blockedReason ??
-                    "You are not the party entitled to approve this drop."}
-              </Reason>
-            ) : null}
-            {!approval.canReject && approval.blockedReason ? (
-              <Reason>{approval.blockedReason}</Reason>
-            ) : null}
+                    "You are not the party entitled to approve this drop.",
+              blockedReason: approval.blockedReason,
+            }).map((reason) => (
+              <Reason key={reason}>{reason}</Reason>
+            ))}
           </>
         ) : mode === "REOPEN" ? null : (
           <>
@@ -271,7 +274,7 @@ export function ReviewDecisionPanel({
                 </div>
               ) : (
                 <Reason danger>
-                  The server did not send the legal compliance statement, so there is
+                  The legal compliance statement didn&rsquo;t load, so there is
                   nothing to accept. Reload the review before approving.
                 </Reason>
               )

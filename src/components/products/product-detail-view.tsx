@@ -44,7 +44,9 @@ import { RewardPointsBadge, RewardPointsPanel } from "./reward-points";
 import { ExclusiveUnitsPanel } from "./exclusive-units-panel";
 import { DropContentReview } from "@/components/rewards/drop-content-review";
 import { BoxContentsPanel, BoxCountsPanel } from "./box-panels";
+import { cn } from "@/lib/cn";
 import { isBox } from "@/lib/boxes";
+import { dropSalesParts } from "@/lib/drop-sales";
 import { isChipBearingDrop, type AdminProductDetail, type ProductSkuUnit } from "@/lib/types";
 
 /**
@@ -119,6 +121,14 @@ export function ProductDetailView({ productId }: { productId: string }) {
    * absent; pricing and the lifecycle (separate routes) by the grant.
    */
   const commerce = perms.readsDropFully();
+  // Sales and money figures, each shown only when the response carries it.
+  const sales = dropSalesParts(product.performance);
+  const statCount = [
+    !box,
+    !box && product.performance.claimed !== undefined,
+    sales.orders,
+    sales.revenue,
+  ].filter(Boolean).length;
 
   return (
     <div className="space-y-4">
@@ -142,7 +152,19 @@ export function ProductDetailView({ productId }: { productId: string }) {
 
       <Header product={product} />
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {statCount > 0 ? (
+      <div
+        className={cn(
+          "grid gap-3",
+          statCount === 1
+            ? "grid-cols-1"
+            : statCount === 2
+              ? "grid-cols-2"
+              : statCount === 3
+                ? "grid-cols-2 lg:grid-cols-3"
+                : "grid-cols-2 lg:grid-cols-4"
+        )}
+      >
         {box ? null : (
         <StatCard
           label="Minted"
@@ -186,6 +208,7 @@ export function ProductDetailView({ productId }: { productId: string }) {
           />
         ) : null}
       </div>
+      ) : null}
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
         <div className="min-w-0 space-y-4 xl:col-span-2">
@@ -249,7 +272,7 @@ export function ProductDetailView({ productId }: { productId: string }) {
           <RewardPointsPanel product={product} />
           <DetailsPanel product={product} />
           {/* Unit holds and claims are the parts' — a box has no units to count. */}
-          {box || product.performance.reservedHeld === undefined ? null : <ActivityPanel product={product} />}
+          {box || !sales.commerce ? null : <ActivityPanel product={product} />}
         </aside>
       </div>
     </div>

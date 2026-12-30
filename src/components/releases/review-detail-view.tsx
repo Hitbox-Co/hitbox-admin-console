@@ -32,6 +32,7 @@ import {
   toneForStatus,
 } from "@/components/ui/primitives";
 import { ErrorState } from "@/components/ui/states";
+import { usePermissions } from "@/components/layout/authz-provider";
 import { ReviewDecisionPanel } from "./review-decision-panel";
 import type { AdminProductDetail, ReleaseApprovalDetail, ReleaseHistoryEntry } from "@/lib/types";
 
@@ -58,6 +59,7 @@ const AUTHORITY: Record<string, { label: string; who: string }> = {
 
 export function ReviewDetailView({ approvalId }: { approvalId: string }) {
   const router = useRouter();
+  const perms = usePermissions();
   const reviewQuery = useRelease(approvalId);
   const review = reviewQuery.data;
   // One unit is enough — this screen reads the drop, not its edition.
@@ -128,10 +130,14 @@ export function ReviewDetailView({ approvalId }: { approvalId: string }) {
 
         <aside className="min-w-0 space-y-4">
           <div className="xl:sticky xl:top-4 space-y-4">
-            <ReviewDecisionPanel
-              approval={review}
-              onReopened={(id) => router.push(`/release-approvals/${id}`)}
-            />
+            {/* Read-only on reviews: no decision box at all. An approver on
+                someone else's drop keeps it, disabled, with the reason. */}
+            {perms.canReachReleaseDecision() ? (
+              <ReviewDecisionPanel
+                approval={review}
+                onReopened={(id) => router.push(`/release-approvals/${id}`)}
+              />
+            ) : null}
             <WhoDecides review={review} />
             <History entries={review.history} current={review.version} />
           </div>

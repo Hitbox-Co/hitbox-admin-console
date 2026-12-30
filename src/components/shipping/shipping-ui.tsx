@@ -76,7 +76,7 @@ export function useCanManageShipping() {
   return usePermissions().can("order", "manage", "global");
 }
 
-const READ_ONLY_HINT = "Needs order:manage (platform-wide).";
+const READ_ONLY_HINT = "Read-only: your role can't change this.";
 
 const selectCls =
   "h-8 w-full rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-2)] px-2 text-[13px] text-[var(--text-1)] disabled:opacity-60";

@@ -114,9 +114,8 @@ export function OpenDisputeDialog({ onClose }: { onClose: () => void }) {
                 aria-hidden
               />
               <p className="text-[12px] leading-relaxed text-[var(--text-2)]">
-                Disputes normally open themselves from the provider&apos;s
-                <span className="font-mono text-[11px]"> charge.dispute.created </span>
-                webhook. Check the case is not already in the queue before recording
+                Disputes normally open themselves when the payment
+                provider reports one. Check the case is not already in the queue before recording
                 it here.
               </p>
             </div>

@@ -197,7 +197,7 @@ export function BatchEditDrawer({
 
             {!canEditUnits ? (
               <Notice tone="danger">
-                Editing units needs collectible-instance:manage.
+                Your role can&rsquo;t edit units.
               </Notice>
             ) : null}
 
@@ -297,9 +297,7 @@ export function BatchEditDrawer({
                 </Field>
               ) : (
                 <p className="mt-2 text-[11.5px] leading-relaxed text-[var(--text-3)]">
-                  Tag fields need nfc-tag-claim:manage on top of the unit grant.
-                  A body mixing both is refused in full, naming the fields —
-                  nothing partial is written.
+                  Your role can edit units but not their tag fields.
                 </p>
               )}
             </div>

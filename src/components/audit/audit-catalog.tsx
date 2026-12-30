@@ -203,9 +203,9 @@ export function RetentionPanel() {
 
       <Panel className="px-4 py-3">
         <p className="text-[12px] leading-relaxed text-[var(--text-3)]">
-          Export isn&rsquo;t available yet: it needs a step-up sign-in the platform doesn&rsquo;t have, so the backend
-          doesn&rsquo;t offer the route.
-          {canManage ? "" : " Changing a window needs audit-log:manage."}
+          Export isn&rsquo;t available yet: it needs an extra sign-in check the platform
+          doesn&rsquo;t have.
+          {canManage ? "" : " Your role can't change a window."}
         </p>
       </Panel>
 

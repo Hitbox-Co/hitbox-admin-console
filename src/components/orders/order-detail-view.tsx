@@ -505,7 +505,7 @@ function ActionsPanel({ order, onConflict }: { order: AdminOrderDetail; onConfli
           </>
         ) : !canManage ? (
           <p className="text-[12px] text-[var(--text-3)]">
-            You can view this order. Moving it on needs order:manage.
+            You can view this order, but your role can&rsquo;t move it on.
           </p>
         ) : nothing ? (
           <p className="flex items-start gap-1.5 text-[12px] leading-relaxed text-[var(--text-3)]">

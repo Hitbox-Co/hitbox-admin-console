@@ -27,10 +27,7 @@ type Tab = "performance" | "configuration";
 export default function MarketsPage() {
   return (
     <PageGuard
-      can={(p) =>
-        p.canRead("reports-dashboards") &&
-        (p.canRead("order") || p.canRead("buyer-profile"))
-      }
+      can={(p) => p.canOpen("/markets")}
       what="Market reporting"
       requires="reports-dashboards:read"
     >
@@ -78,7 +75,7 @@ function PerformanceTab() {
   const query = useMarkets(period);
 
   const canMoney = perms.canRead("payment-royalty");
-  const canOrders = perms.canRead("order");
+  const canOrders = perms.readsStaffOrders();
   const canUsers = perms.canRead("buyer-profile");
   const rows = query.data ?? [];
 
@@ -324,7 +321,7 @@ function ConfigurationTab() {
           {!canWrite ? (
             <span className="flex items-center gap-1.5 text-[11px] text-[var(--text-3)]">
               <Settings2 className="h-3 w-3" aria-hidden />
-              Editing a market needs drop:manage platform-wide
+              Read-only
             </span>
           ) : null}
         </div>

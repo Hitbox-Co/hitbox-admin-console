@@ -241,7 +241,7 @@ export function RoyaltyEntryDrawer({
                 <p className="text-[11px] text-[var(--text-3)]">
                   {repriced
                     ? "Re-priced: reversed and replaced by the correct rule's entry."
-                    : "Already reversed. Reversing twice would double-credit it, so the API refuses."}
+                    : "Already reversed. Reversing twice would credit it twice, so it isn't allowed."}
                 </p>
               ) : reversing ? (
                 <>

@@ -6,8 +6,6 @@ import { useRouter } from "next/navigation";
 import {
   ArrowRight,
   CircleAlert,
-  Info,
-  Layers,
   PackageSearch,
   ShieldQuestion,
 } from "lucide-react";
@@ -22,7 +20,6 @@ import { StatCard } from "@/components/dashboard/stat-card";
 import {
   Badge,
   Button,
-  Mono,
   Panel,
   PanelHeader,
   Tooltip,
@@ -33,12 +30,12 @@ import {
   MoneyValue,
   currenciesIn,
 } from "@/components/ui/money";
+import { inventoryColumns } from "@/lib/drop-sales";
 import { ProfitBreakdown } from "@/components/finance/profit-breakdown";
 import {
   EmptyState,
   ErrorState,
   GridSkeleton,
-  NotPermitted,
 } from "@/components/ui/states";
 import { PipelineBar, RankedBarChart, TrendChart } from "@/components/charts/charts";
 import { SERIES, STATUS } from "@/components/charts/palette";
@@ -62,7 +59,6 @@ export default function DashboardPage() {
 function DashboardView() {
   const [filters, setFilters] = React.useState<PeriodState>({ period: "month" });
   const { perms, loading: authzLoading } = useAuthz();
-  const maskedDrops = perms.readsDropMasked();
 
   const query = useDashboard({
     period: filters.period,
@@ -119,7 +115,7 @@ function DashboardView() {
         <div className="space-y-4 animate-fade-rise">
           <SummaryRow data={d!} />
 
-          <DashboardBody data={d!} maskedDrops={maskedDrops} />
+          <DashboardBody data={d!} />
 
           {d!.activity ? (
             <Panel>
@@ -141,9 +137,6 @@ function DashboardView() {
             </Panel>
           ) : null}
 
-          {/* A masked drop reader (content manager) works on content only: the
-              list of sections they can't open tells them nothing useful. */}
-          {maskedDrops ? null : <HiddenSections data={d!} />}
         </div>
       )}
     </>
@@ -164,25 +157,22 @@ function DashboardView() {
  */
 function DashboardBody({
   data,
-  maskedDrops,
 }: {
   data: NonNullable<ReturnType<typeof useDashboard>["data"]>;
-  /** Drops read masked: no locked Finance card either. */
-  maskedDrops: boolean;
 }) {
   const primary = [
     <TrendPanels key="trends" data={data} />,
     <OperationsPanel key="ops" data={data} />,
     <MarketsPanel key="markets" data={data} />,
     <ProductsPanel key="products" data={data} />,
-  ].filter((n) => React.isValidElement(n) && renders(n, data, maskedDrops));
+  ].filter((n) => React.isValidElement(n) && renders(n, data));
 
   const secondary = [
     <FinancePanel key="finance" data={data} />,
     <ProvenancePanel key="provenance" data={data} />,
     <ContentAndArtists key="catalogue" data={data} />,
     <GatewayPanel key="gateways" data={data} />,
-  ].filter((n) => React.isValidElement(n) && renders(n, data, maskedDrops));
+  ].filter((n) => React.isValidElement(n) && renders(n, data));
 
   // Only one side has content: flow it into an even grid instead of a column.
   if (primary.length === 0 || secondary.length === 0) {
@@ -217,8 +207,7 @@ function DashboardBody({
  */
 function renders(
   node: React.ReactElement,
-  data: NonNullable<ReturnType<typeof useDashboard>["data"]>,
-  maskedDrops = false
+  data: NonNullable<ReturnType<typeof useDashboard>["data"]>
 ): boolean {
   switch (node.key) {
     case "trends":
@@ -229,10 +218,9 @@ function renders(
       return "markets" in data;
     case "products":
       return "products" in data;
-    // Finance renders even when absent, to say why — except for a masked drop
-    // reader, who never needs revenue and gets no locked card.
+    // A section the backend leaves out is simply not shown.
     case "finance":
-      return "finance" in data || !maskedDrops;
+      return "finance" in data;
     case "provenance":
       return "provenance" in data;
     case "catalogue":
@@ -496,7 +484,7 @@ function OperationsPanel({ data }: { data: NonNullable<ReturnType<typeof useDash
             {"amount" in data.refunds ? (
               <MoneyValue money={data.refunds.amount} size="sm" />
             ) : (
-              <Tooltip content="Refund counts come with order:read. The refunded amount additionally requires payment-royalty:read.">
+              <Tooltip content="Your role can see how many refunds there are, but not the amounts.">
                 <span className="cursor-help text-[11px] text-[var(--text-3)]">
                   amount restricted
                 </span>
@@ -530,14 +518,7 @@ function OperationsPanel({ data }: { data: NonNullable<ReturnType<typeof useDash
 /* ------------------------------------------------------------------ */
 
 function FinancePanel({ data }: { data: NonNullable<ReturnType<typeof useDashboard>["data"]> }) {
-  if (!data.finance) {
-    return (
-      <Panel className="p-4">
-        <p className="mb-3 text-[13px] font-semibold text-[var(--text-1)]">Finance</p>
-        <NotPermitted what="Revenue and margin" requires="payment-royalty:read" />
-      </Panel>
-    );
-  }
+  if (!data.finance) return null;
 
   const f = data.finance;
   // An artist login (the only response carrying `returns`) never sees money
@@ -665,6 +646,9 @@ function ProductsPanel({ data }: { data: NonNullable<ReturnType<typeof useDashbo
     ["Archived", p.archived],
   ];
 
+  // Sales figures come only with a sales grant (drop-sales-visibility.md).
+  const cols = inventoryColumns(p.inventory);
+
   return (
     <Panel>
       <PanelHeader
@@ -714,8 +698,10 @@ function ProductsPanel({ data }: { data: NonNullable<ReturnType<typeof useDashbo
               <tr className="border-b border-[var(--hairline)] text-[10px] uppercase tracking-[0.04em] text-[var(--text-3)]">
                 <th className="py-1.5 text-left font-medium">Drop</th>
                 <th className="py-1.5 text-right font-medium">Supply</th>
-                <th className="py-1.5 text-right font-medium" title="Units of paid orders">Units sold</th>
-                <th className="py-1.5 text-right font-medium">Reserved</th>
+                {cols.sold ? (
+                  <th className="py-1.5 text-right font-medium" title="Units of paid orders">Units sold</th>
+                ) : null}
+                {cols.reserved ? <th className="py-1.5 text-right font-medium">Reserved</th> : null}
                 <th className="py-1.5 text-right font-medium">Available</th>
               </tr>
             </thead>
@@ -730,13 +716,17 @@ function ProductsPanel({ data }: { data: NonNullable<ReturnType<typeof useDashbo
                     <td className="tnum py-2 text-right text-[var(--text-2)]">
                       {formatNumber(row.totalSupply)}
                     </td>
-                    <td className="tnum py-2 text-right text-[var(--text-2)]">
-                      {formatNumber(row.sold)}
-                    </td>
-                    <td className="tnum py-2 text-right text-[var(--text-3)]">
-                      {/* `committed` is absent for an artist login: reserved alone. */}
-                      {formatNumber(row.reserved + (row.committed ?? 0))}
-                    </td>
+                    {cols.sold ? (
+                      <td className="tnum py-2 text-right text-[var(--text-2)]">
+                        {formatNumber(row.sold)}
+                      </td>
+                    ) : null}
+                    {cols.reserved ? (
+                      <td className="tnum py-2 text-right text-[var(--text-3)]">
+                        {/* `committed` is absent for an artist login: reserved alone. */}
+                        {formatNumber((row.reserved ?? 0) + (row.committed ?? 0))}
+                      </td>
+                    ) : null}
                     <td
                       className={`tnum py-2 text-right font-medium ${
                         tight ? "text-[var(--warning)]" : "text-[var(--text-1)]"
@@ -898,7 +888,7 @@ function GatewayPanel({ data }: { data: NonNullable<ReturnType<typeof useDashboa
     <Panel>
       <PanelHeader
         title="Payment gateways"
-        description="Credentials are never returned by the API."
+        description="Credentials are never shown here."
       />
       <div className="divide-y divide-[var(--hairline)]">
         {data.paymentGatewayConfig.map((g) => (
@@ -928,85 +918,14 @@ function GatewayPanel({ data }: { data: NonNullable<ReturnType<typeof useDashboa
 }
 
 /* ------------------------------------------------------------------ */
-/* Transparency: what was omitted                                      */
-/* ------------------------------------------------------------------ */
-
-const SECTION_LABELS: Record<string, { label: string; requires: string }> = {
-  users: { label: "Buyers", requires: "buyer-profile:read" },
-  orders: { label: "Orders", requires: "order:read" },
-  finance: { label: "Finance", requires: "payment-royalty:read" },
-  payments: { label: "Payments", requires: "payment-royalty:read" },
-  refunds: { label: "Refunds", requires: "order:read" },
-  markets: { label: "Markets", requires: "reports-dashboards:read" },
-  products: { label: "Drops", requires: "drop:read" },
-  content: { label: "Content", requires: "content-unlock:read" },
-  artists: { label: "Artists", requires: "brand-artist-record:read" },
-  organizations: { label: "Organizations", requires: "brand-artist-record:read" },
-  operations: { label: "Operations", requires: "order:read" },
-  provenance: { label: "Provenance", requires: "nfc-tag-claim:read" },
-  paymentGatewayConfig: { label: "Payment gateways", requires: "payment-royalty:read" },
-  activity: { label: "Audit log", requires: "audit-log:read" },
-};
-
-/**
- * States plainly which sections the backend withheld.
- *
- * Without this an operator cannot tell "there is no revenue" from "you may
- * not see revenue" — the exact confusion the omit-the-key design creates.
- */
-function HiddenSections({ data }: { data: NonNullable<ReturnType<typeof useDashboard>["data"]> }) {
-  // `returns` is sent to an artist login only, and an artist never sees
-  // provenance (claim status) — so it is not listed as "withheld" either.
-  const artistView = "returns" in data;
-  const missing = Object.entries(SECTION_LABELS).filter(
-    ([key]) => !(key in data) && !(artistView && key === "provenance")
-  );
-
-  if (missing.length === 0) return null;
-
-  return (
-    <Panel className="border-dashed">
-      <div className="flex flex-wrap items-start gap-3 px-4 py-3.5">
-        <Layers className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--text-3)]" aria-hidden />
-        <div className="min-w-0 flex-1">
-          <p className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--text-2)]">
-            {missing.length} section{missing.length === 1 ? "" : "s"} withheld from
-            this response
-            <Tooltip content="These keys are absent from the payload, which means your role may not see them at all. It does not mean the underlying figures are zero.">
-              <Info className="h-3 w-3 cursor-help text-[var(--text-3)]" />
-            </Tooltip>
-          </p>
-          <div className="mt-2 flex flex-wrap gap-1.5">
-            {missing.map(([key, { label, requires }]) => (
-              <Tooltip key={key} content={`Requires ${requires}`}>
-                <span>
-                  <Badge tone="neutral" outline className="cursor-help">
-                    {label}
-                  </Badge>
-                </span>
-              </Tooltip>
-            ))}
-          </div>
-        </div>
-      </div>
-    </Panel>
-  );
-}
-
-/* ------------------------------------------------------------------ */
 
 function TechnicalRoleNotice() {
   return (
     <Panel>
       <EmptyState
         icon={ShieldQuestion}
-        title="This dashboard is a business-domain surface"
-        description="Your role holds only TECHNICAL-domain permissions, so the API returns a period and an empty summary. Platform configuration and service health belong to a separate ops console — mixing them here would cross the domain boundary the backend enforces."
-        action={
-          <div className="flex flex-col items-center gap-2">
-            <Mono>platform-config · service-health · feature-flag</Mono>
-          </div>
-        }
+        title="Nothing here for your role"
+        description="This dashboard covers the business side: orders, drops and buyers. Your role is a technical one, so there is nothing to show."
       />
     </Panel>
   );

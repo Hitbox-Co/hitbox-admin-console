@@ -16,6 +16,7 @@ import {
   validateParts,
   type PartDraft,
 } from "@/lib/boxes";
+import { boxCountTiles } from "@/lib/drop-sales";
 import { formatNumber } from "@/lib/format";
 import { usePermissions } from "@/components/layout/authz-provider";
 import { Button, Panel, PanelHeader, Tooltip } from "@/components/ui/primitives";
@@ -184,12 +185,8 @@ function EditContentsDialog({ product, onClose }: { product: AdminProductDetail;
 
 /** Boxes sold, on hold and left, out of `totalSupply`. */
 export function BoxCountsPanel({ product }: { product: AdminProductDetail }) {
-  const b = product.boxes;
-  const tiles: [string, number | null, string?][] = [
-    ["Sold", b?.sold ?? null],
-    ["On hold", b?.held ?? null, "Unpaid orders still holding a box."],
-    ["Left", b?.remaining ?? null],
-  ];
+  const tiles = boxCountTiles(product.boxes);
+  if (tiles.length === 0) return null;
   return (
     <Panel>
       <PanelHeader
@@ -200,13 +197,17 @@ export function BoxCountsPanel({ product }: { product: AdminProductDetail }) {
             : "The number of boxes isn't set — it's needed before publishing."
         }
       />
-      <div className="grid grid-cols-3 gap-2 p-3">
+      <div
+        className={`grid gap-2 p-3 ${
+          tiles.length === 1 ? "grid-cols-1" : tiles.length === 2 ? "grid-cols-2" : "grid-cols-3"
+        }`}
+      >
         {tiles.map(([label, value, hint]) => {
           const tile = (
             <div className="rounded-[8px] border border-hairline bg-surface-2 px-2.5 py-2">
               <p className="text-[10.5px] uppercase tracking-wide text-text-3">{label}</p>
               <p className="tnum mt-0.5 text-[15px] font-semibold text-text-1">
-                {value === null ? "—" : formatNumber(value)}
+                {formatNumber(value)}
               </p>
             </div>
           );

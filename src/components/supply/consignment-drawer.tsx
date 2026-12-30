@@ -376,7 +376,7 @@ export function ConsignmentDrawer({
               {!canWrite ? (
                 <p className="flex items-center gap-1.5 text-[11px] text-[var(--text-3)]">
                   <Lock className="h-3 w-3" aria-hidden />
-                  Deciding a consignment needs nfc-tag-claim:manage at global scope
+                  Read-only: your role can&rsquo;t accept or reject consignments
                 </p>
               ) : transitions.length === 0 ? (
                 <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-[var(--text-3)]">

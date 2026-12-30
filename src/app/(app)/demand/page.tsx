@@ -35,7 +35,7 @@ function DemandView() {
 
   usePageChrome({
     title: "Product demand",
-    description: "Top 10 drops by wishlist count — no pagination on this endpoint.",
+    description: "Top 10 drops by wishlist count.",
   });
 
   const columns: Column<DemandSignalRow>[] = [
@@ -49,7 +49,7 @@ function DemandView() {
     {
       key: "follows",
       header: (
-        <Tooltip content="This counts follows of the drop's ARTIST, not the drop itself — that is what the underlying query does.">
+        <Tooltip content="Followers are counted for the artist, not for each drop.">
           <span className="inline-flex cursor-help items-center gap-1">
             Artist follows
             <Info className="h-3 w-3" />
@@ -116,10 +116,7 @@ function DemandView() {
     <div className="space-y-4">
       <p className="flex items-start gap-2 rounded-[8px] border border-[var(--hairline)] bg-[var(--surface-1)] px-3 py-2.5 text-[12px] leading-relaxed text-[var(--text-3)]">
         <Info className="mt-[1px] h-3.5 w-3.5 shrink-0" aria-hidden />
-        &ldquo;Artist follows&rdquo; is the API&rsquo;s <code className="font-mono text-[var(--accent-text)]">follows</code>{" "}
-        field — it counts people following the product&rsquo;s artist, not
-        people watching this specific product. Read it as artist reach, not
-        per-product interest.
+        Followers are counted for the artist, not for each drop.
       </p>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">

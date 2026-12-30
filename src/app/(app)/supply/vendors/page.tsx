@@ -184,7 +184,7 @@ function VendorsView() {
           {!canWrite ? (
             <p className="ml-auto flex items-center gap-1.5 text-[11px] text-[var(--text-3)]">
               <Info className="h-3 w-3" aria-hidden />
-              Read-only — registering needs nfc-tag-claim:manage
+              Read-only
             </p>
           ) : null}
         </FilterRow>

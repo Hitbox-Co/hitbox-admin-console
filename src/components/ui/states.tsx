@@ -28,11 +28,11 @@ import { Button, Panel, Skeleton } from "./primitives";
  */
 export function NotPermitted({
   what,
-  requires,
   className,
   compact,
 }: {
   what: string;
+  /** The grant behind it, for whoever reads the code. Never shown on screen. */
   requires?: string;
   className?: string;
   compact?: boolean;
@@ -50,21 +50,16 @@ export function NotPermitted({
         <p className="text-[12px] font-medium text-[var(--text-2)]">
           {what} is not visible to your role
         </p>
-        {requires && !compact ? (
-          <p className="mt-0.5 font-mono text-[11px] text-[var(--text-3)]">
-            requires {requires}
-          </p>
-        ) : null}
       </div>
     </div>
   );
 }
 
 /** Inline variant for a single figure inside an otherwise-visible card. */
-export function RedactedValue({ requires }: { requires?: string }) {
+export function RedactedValue() {
   return (
     <span
-      title={requires ? `Requires ${requires}` : "Not visible to your role"}
+      title="Not visible to your role"
       className="inline-flex items-center gap-1 text-[13px] text-[var(--text-3)]"
     >
       <Lock className="h-3 w-3" aria-hidden />

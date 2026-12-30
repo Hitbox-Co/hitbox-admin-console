@@ -11,7 +11,6 @@ import {
   Button,
   Field,
   Input,
-  Mono,
   Panel,
   Textarea,
 } from "@/components/ui/primitives";
@@ -297,8 +296,7 @@ export function VendorDrawer({
               <p className="flex items-start gap-2 rounded-[8px] border border-[var(--hairline-strong)] bg-[var(--surface-2)] px-3 py-2.5 text-[12px] leading-relaxed text-[var(--text-2)]">
                 <Info className="mt-[1px] h-3.5 w-3.5 shrink-0" aria-hidden />
                 <span>
-                  Retired. An archived vendor is refused new consignments with{" "}
-                  <Mono className="text-[10px]">SUPPLY_VENDOR_ARCHIVED</Mono>.
+                  Retired. A retired vendor can&rsquo;t receive new consignments.
                 </span>
               </p>
             ) : null}

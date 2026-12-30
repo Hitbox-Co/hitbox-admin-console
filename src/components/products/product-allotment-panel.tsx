@@ -13,6 +13,7 @@ import {
   RankedBarChart,
   type PipelineSegment,
 } from "@/components/charts/charts";
+import { dropSalesParts } from "@/lib/drop-sales";
 import { SERIES, STATUS } from "@/components/charts/palette";
 import type { MintGate } from "@/lib/mint-gate";
 import type { AdminProductDetail } from "@/lib/types";
@@ -100,7 +101,7 @@ export function ProductAllotmentPanel({
     .filter(([, n]) => n > 0)
     .map(([k, n]) => ({ name: humanize(k), value: n }));
 
-  const hasReserved = perf.reservedHeld !== undefined && perf.reservedCommitted !== undefined;
+  const hasReserved = dropSalesParts(perf).reserved;
   const reserved = (perf.reservedHeld ?? 0) + (perf.reservedCommitted ?? 0);
 
   if (canReadUnits && summaryQuery.isLoading) {
@@ -229,8 +230,8 @@ export function ProductAllotmentPanel({
       {!canReadUnits && claimSegments ? (
         <p className="flex items-start gap-2 border-t border-[var(--hairline)] px-4 py-2.5 text-[11px] leading-relaxed text-[var(--text-3)]">
           <Info className="mt-px h-3 w-3 shrink-0" aria-hidden />
-          The per-status breakdown and tag coverage need collectible-instance:read; this
-          shows the counts on the drop itself.
+          These are the drop&rsquo;s own counts. Your role can&rsquo;t open the unit-by-unit
+          breakdown.
         </p>
       ) : null}
     </Panel>

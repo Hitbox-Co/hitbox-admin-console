@@ -140,7 +140,7 @@ export function UploadAssetDialog({ onClose }: { onClose: () => void }) {
                 Upload asset
               </Dialog.Title>
               <Dialog.Description className="mt-0.5 text-[12px] text-[var(--text-3)]">
-                The file goes straight to storage; the bytes never pass through the API.
+                The file goes straight to storage.
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>

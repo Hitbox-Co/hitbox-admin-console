@@ -254,12 +254,13 @@ export interface InventoryRow {
   productId: string;
   name: string;
   totalSupply: number;
-  reserved: number;
+  /** `reserved` and `sold` are absent without a sales grant (drop-sales-visibility.md). */
+  reserved?: number;
   /** Absent (not null) for an artist login: artists never see claim status. */
   committed?: number;
   /** Absent (not null) for an artist login: artists never see claim status. */
   claimed?: number;
-  sold: number;
+  sold?: number;
   available: number;
 }
 
@@ -538,8 +539,9 @@ export interface BoxPartInput {
 
 /** Boxes sold, on hold and left under `totalSupply`. Box detail only. */
 export interface BoxCounts {
-  sold: number;
-  held: number;
+  /** `sold` and `held` are absent without a sales grant (drop-sales-visibility.md). */
+  sold?: number;
+  held?: number;
   remaining: number;
 }
 
@@ -1231,8 +1233,9 @@ export interface OrderStatusInput {
 /* ------------------------------------------------------------------ */
 
 /**
- * For a masked drop reader (drop:read:masked) only `skuTotal` and the claim
- * counts come back: `orders`, `ordersByStatus`, `revenue`, `wishlists`,
+ * For a caller without a sales grant (a Drop Manager, or a masked drop
+ * reader) only `skuTotal` and the claim counts come back; `revenue` needs a
+ * payment-royalty grant of its own: `orders`, `ordersByStatus`, `revenue`, `wishlists`,
  * `resaleActive`, `reservedHeld` and `reservedCommitted` are absent.
  */
 export interface ProductPerformance {

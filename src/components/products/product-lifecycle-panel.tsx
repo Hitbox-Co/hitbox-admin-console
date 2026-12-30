@@ -434,12 +434,12 @@ function NextStepNote({
   else if (product.status === "SUBMITTED" || product.status === "IN_REVIEW")
     text = "Waiting on the owner's decision, on the review screen.";
   else if (product.status === "APPROVED")
-    text = "Approved. Publishing needs drop:manage:global.";
+    text = "Approved. HitBox staff can publish it.";
   else if (product.status === "ACTIVE")
     text = "Live. There is no un-publish — archiving is the way out.";
   else if (product.status === "ENDED") text = "Ended — it cannot be published again.";
   else if (SUBMITTABLE.has(product.status))
-    text = "Submitting for review needs drop:manage.";
+    text = "Your role can't submit this drop for review.";
   if (!text) return null;
   return (
     <p className="flex items-start gap-1.5 border-t border-[var(--hairline)] px-3 py-2.5 text-[11px] leading-relaxed text-[var(--text-3)]">

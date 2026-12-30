@@ -241,7 +241,7 @@ function OrdersView() {
           {!canMoney ? (
             <span className="flex items-center gap-1.5 text-[11px] text-[var(--text-3)]">
               <Lock className="h-3 w-3" aria-hidden />
-              Order amounts need payment-royalty:read
+              Order amounts aren&rsquo;t visible to your role
             </span>
           ) : null}
         </FilterRow>

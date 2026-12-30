@@ -301,7 +301,7 @@ function MediaView() {
 /** Surfaces the documented 503 before anyone tries to upload. */
 function UploadNotice() {
   return (
-    <Tooltip content="Uploads use a presigned PUT straight to S3. On a deployment with no bucket configured the API answers 503 STORAGE_UNAVAILABLE.">
+    <Tooltip content="Uploads go straight to file storage. If storage has not been set up yet, uploading will not work.">
       <span className="ml-auto flex cursor-help items-center gap-1.5 text-[11px] text-[var(--text-3)]">
         <ServerCrash className="h-3 w-3" aria-hidden />
         Upload requires configured storage

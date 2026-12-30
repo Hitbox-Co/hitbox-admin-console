@@ -270,7 +270,7 @@ export function RoleForm({ role }: { role?: Role }) {
               <Tooltip
                 content={
                   "Deleting is refused while the role is still assigned " +
-                  "(409 AUTHZ_ROLE_IN_USE) - revoke every assignment first."
+                  "to someone. Revoke every assignment first."
                 }
               >
                 <span className="ml-auto">
@@ -301,7 +301,7 @@ export function RoleForm({ role }: { role?: Role }) {
         <Panel className="lg:col-span-2">
           <PanelHeader
             title="Permissions"
-            description="Chosen from the catalog the backend publishes — never typed by hand."
+            description="Chosen from the list of permissions the platform supports."
           />
           <div className="px-4 py-4">
             {catalog.isLoading ? (

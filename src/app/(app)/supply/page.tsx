@@ -70,11 +70,8 @@ function SupplyOverviewView() {
           <p className="flex items-start gap-2 text-[13px] leading-relaxed text-[var(--text-2)]">
             <Info className="mt-[2px] h-4 w-4 shrink-0 text-[var(--text-3)]" aria-hidden />
             <span>
-              You may read reports, but no supply data. Every block of this
-              rollup is gated separately — consignment figures need{" "}
-              <Mono className="text-[11px]">drop:read</Mono> and chip figures
-              need <Mono className="text-[11px]">nfc-tag-claim:read</Mono>. This
-              is the honest answer rather than a screen of zeroes.
+              Your role can read reports, but not consignment or chip figures, so
+              there is nothing to show here.
             </span>
           </p>
         </Panel>

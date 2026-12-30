@@ -429,6 +429,15 @@ export class Permissions {
     );
   }
 
+  /**
+   * Orders wider than the caller's own purchases. Every account holds
+   * `order:read:own` as a buyer, and the dashboard projections ignore it
+   * (docs/authorization/drop-sales-visibility.md), so it opens no staff page.
+   */
+  readsStaffOrders(): boolean {
+    return this.can("order", "read", "organization");
+  }
+
   /** Reaches drops only masked: the catalog and content, no commerce data. */
   readsDropMasked(): boolean {
     return this.can("drop", "read", "masked") && !this.readsDropFully();
@@ -485,13 +494,13 @@ const ROUTE_ACCESS: Record<string, (p: Permissions) => boolean> = {
   // dashboard/markets — reports-dashboards at any scope. Its Configuration
   // tab (admin/markets) additionally needs reach; the page gates that tab.
   "/markets": (p) =>
-    p.canRead("reports-dashboards") && (p.canRead("order") || p.canRead("buyer-profile")),
+    p.canRead("reports-dashboards") && (p.readsStaffOrders() || p.canRead("buyer-profile")),
   "/users": (p) => p.canRead("buyer-profile"),
   "/orders": (p) => p.reaches("order"),
   // Packing (order-unit-assignment-api.md): the queue and an order's packing
   // state take order:read at any scope — they are organization-scoped like
   // the order list. Scanning and shipping (order:manage) are gated in-page.
-  "/packing": (p) => p.canRead("order"),
+  "/packing": (p) => p.readsStaffOrders(),
   "/packing/scan": (p) => p.can("order", "manage"),
   // Shipping setup (shipping-rates.md): warehouses and rates are globalOnly
   // server-side — a rate decides what every buyer pays. Writes (order:manage
@@ -509,8 +518,8 @@ const ROUTE_ACCESS: Record<string, (p: Permissions) => boolean> = {
   "/returns": (p) => p.reaches("payment-royalty"),
   "/payments/gateways": (p) => p.canConfigureGateways(),
   "/payments/webhooks": (p) => p.canManageFinance(),
-  // dashboard/resale — order:read at any scope.
-  "/resale": (p) => p.canRead("order"),
+  // dashboard/resale — order:read, but never a buyer's own-scoped grant.
+  "/resale": (p) => p.readsStaffOrders(),
   "/products": (p) => p.canRead("drop"),
   "/products/detail": (p) => p.canOpenDropPage(),
   "/products/new": (p) => p.canManageCatalog(),

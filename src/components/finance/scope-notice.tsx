@@ -112,15 +112,12 @@ export function RefundCapabilityNotice() {
       <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--warning)]" aria-hidden />
       <div className="min-w-0">
         <p className="text-[12px] font-medium text-[var(--text-1)]">
-          You hold order:refund:global but cannot work this queue.
+          You can see refunds but cannot work this queue.
         </p>
         <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--text-2)]">
-          Every refund action additionally resolves a payment-royalty grant
-          before it runs, and your role carries none — so confirm, approve,
-          reject and process would each answer 403. Adding{" "}
-          <span className="font-mono text-[11px]">payment-royalty:read:global</span> to
-          your role in the permission catalog is the fix; it is not something
-          this console can grant itself.
+          Confirming, approving, rejecting and processing a refund also need
+          access to payments, which your role doesn&rsquo;t have. Ask an
+          administrator to add it.
         </p>
       </div>
     </div>

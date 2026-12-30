@@ -194,8 +194,8 @@ export function RoyaltyRuleForm({ onClose }: { onClose: () => void }) {
                 required
                 hint={
                   scopeKind === "collectionId"
-                    ? "There is no collection directory endpoint yet, so a collection is entered by id."
-                    : "A rule must be scoped to something. The API refuses one scoped to nothing at all."
+                    ? "Collections can't be searched yet, so enter the collection's id."
+                    : "A rule must apply to something, so this can't be left empty."
                 }
               >
                 {scopeKind === "artistId" ? (
@@ -466,9 +466,9 @@ function SplitEditor({
         {over ? (
           <p className="flex items-start gap-1.5 text-[11px] leading-relaxed text-[var(--danger)]">
             <TriangleAlert className="mt-0.5 h-3 w-3 shrink-0" aria-hidden />
-            These shares total more than the revenue they divide. The API refuses
-            this, and it is right to — the cost of the typo is money paid out that
-            the platform never took in.
+            These shares total more than the revenue they divide, so the
+            rule can&rsquo;t be saved: it would pay out money the platform never
+            took in.
           </p>
         ) : null}
       </div>

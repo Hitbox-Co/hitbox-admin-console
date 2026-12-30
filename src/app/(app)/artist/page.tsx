@@ -481,9 +481,8 @@ function NotWiredPanel() {
       <p className="flex items-start gap-2 text-[11.5px] leading-relaxed text-[var(--text-3)]">
         <Info className="mt-[1px] h-3.5 w-3.5 shrink-0" aria-hidden />
         <span>
-          Notification preferences belong on this screen too, but aren&rsquo;t built:
-          the notifications module is schema-only — no service, no controller, nothing
-          to call. They arrive here when those endpoints do.
+          Notification preferences belong on this screen too, but aren&rsquo;t
+          available yet.
         </span>
       </p>
     </Panel>

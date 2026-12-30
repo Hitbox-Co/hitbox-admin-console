@@ -133,10 +133,10 @@ function WebhookEventsView() {
       <div className="flex items-start gap-2 rounded-[8px] border border-[var(--hairline)] bg-[var(--surface-2)] px-3 py-2.5">
         <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--text-3)]" aria-hidden />
         <p className="text-[12px] leading-relaxed text-[var(--text-2)]">
-          The raw payload is stored but never returned — it is the provider&apos;s
-          JSON and can carry cardholder detail. An unprocessed delivery is recorded
-          for replay, and a processing failure answers the provider with a 5xx so it
-          retries on its own schedule.
+          The full message from the provider is stored but never shown, because it
+          can carry cardholder details. A delivery that wasn&rsquo;t processed is kept
+          so it can be replayed, and the provider retries failed ones on its own
+          schedule.
         </p>
       </div>
 
@@ -183,7 +183,7 @@ function WebhookEventsView() {
                 <EmptyState
                   icon={Webhook}
                   title="No deliveries recorded"
-                  description="Without STRIPE_WEBHOOK_SECRET set the webhook route is not mounted at all — a 503 stands in its place, because an unverified payment webhook is a way to mark any order paid."
+                  description="Deliveries are only accepted once the provider's signing secret has been set up, because an unverified message could mark any order paid."
                 />
               }
             />
